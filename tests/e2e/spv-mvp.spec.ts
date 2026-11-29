@@ -101,8 +101,12 @@ test.describe('SVP MVP', () => {
     await expect(page.getByText('Simulación de contrato SVP')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Información sobre la simulación' })).toHaveCount(1);
     const activitySelect = page.getByRole('combobox', { name: /Actividad vinculada a Inventario externo/ });
+    const testUserSelect = page.getByRole('combobox', { name: 'Usuario de prueba registrado' });
     await expect.poll(() => activitySelect.locator('option').count()).toBeGreaterThan(1);
     await activitySelect.selectOption({ index: 1 });
+    await expect(page.getByRole('button', { name: 'Simular evento' })).toBeDisabled();
+    await testUserSelect.selectOption(E2E_USER_ID);
+    await expect(page.getByRole('button', { name: 'Simular evento' })).toBeEnabled();
     await page.getByRole('button', { name: 'Simular evento' }).click();
     await expect(page.getByText(/Simulación aceptada por SVP:/)).toBeVisible();
     await expect(page.getByText(/No se sincroniza inventario externo/)).toBeVisible();

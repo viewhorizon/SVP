@@ -109,6 +109,7 @@ export default function SPVSystem() {
   const [simulationEvents, setSimulationEvents] = useState<SimulationEvent[]>([]);
   const [selectedOriginId, setSelectedOriginId] = useState<string>("bakery");
   const [selectedSimulationActivity, setSelectedSimulationActivity] = useState<string>("");
+  const [selectedTestUserId, setSelectedTestUserId] = useState("");
   const [historyFilter, setHistoryFilter] = useState("");
   const [showDataTable, setShowDataTable] = useState(false);
   const [editingActivity, setEditingActivity] = useState<string | null>(null);
@@ -136,6 +137,10 @@ export default function SPVSystem() {
   } = state;
 
   const selectedOrigin = SIMULATION_DOMAIN_LINKS.find((origin) => origin.id === selectedOriginId) ?? SIMULATION_DOMAIN_LINKS[0];
+  const testUsers = useMemo(
+    () => registeredUsers.filter((user) => user.username === "demo" || /^user\d+$/i.test(user.username)),
+    [registeredUsers],
+  );
   const activitiesForSelectedOrigin = useMemo(() => {
     const linkedNames = new Set(selectedOrigin.activities.map(normalizeActivityName));
     return activities.filter((activity) => linkedNames.has(normalizeActivityName(activity.name)));
@@ -207,7 +212,20 @@ export default function SPVSystem() {
       return;
     }
 
+    const testUser = testUsers.find((user) => user.id === selectedTestUserId);
+    if (!testUser) {
+      addSimulationEvent({
+        description: "Usuario de prueba requerido para la simulación",
+        type: "simulation",
+        details: "Selecciona un usuario registrado antes de enviar el evento.",
+        status: "error",
+      });
+      return;
+    }
+
+    const previousToken = window.localStorage.getItem("auth.token");
     try {
+      window.localStorage.setItem("auth.token", `dev:${testUser.id}`);
       const registered = await actions.handleVote(activity.id, {
         domain: externalSource,
         reference: `${externalSource}:${activity.id}:${Date.now()}`,
@@ -227,6 +245,9 @@ export default function SPVSystem() {
         details: error instanceof Error ? error.message : "El controlador rechazó el contrato",
         status: "error",
       });
+    } finally {
+      if (previousToken) window.localStorage.setItem("auth.token", previousToken);
+      else window.localStorage.removeItem("auth.token");
     }
   };
 
@@ -410,6 +431,19 @@ export default function SPVSystem() {
               </select>
 
               <select
+                value={selectedTestUserId}
+                onChange={(e) => setSelectedTestUserId(e.target.value)}
+                className="min-w-0 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm xl:w-48"
+                aria-label="Usuario de prueba registrado"
+                required
+              >
+                <option value="">Seleccionar usuario de prueba</option>
+                {testUsers.map((user) => (
+                  <option key={user.id} value={user.id}>@{user.username} · {user.displayName}</option>
+                ))}
+              </select>
+
+              <select
                 value={selectedSimulationActivity}
                 onChange={(e) => setSelectedSimulationActivity(e.target.value)}
                 className="min-w-0 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm xl:w-56"
@@ -434,7 +468,7 @@ export default function SPVSystem() {
               <button
                 type="button"
                 onClick={() => void simulateExternalEvent()}
-                disabled={!selectedSimulationActivity || isVoting}
+                disabled={!selectedSimulationActivity || !selectedTestUserId || isVoting}
                 className="inline-flex items-center justify-center gap-1 rounded-lg bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send size={14} /> {isVoting ? "Registrando…" : "Simular evento"}

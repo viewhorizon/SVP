@@ -30,3 +30,11 @@ Una tarjeta implementada pasa a `done` cuando existe evidencia automática o rep
 ## Bloqueo actual
 
 El indicador `Backend no disponible` significa que el navegador no está alcanzando el proceso Express en el proxy configurado o que `/health` no puede completar su comprobación de Neon. No se debe ocultar con datos simulados: primero se valida el proceso, la ruta, el proxy y la conexión de base de datos.
+
+## Sprint 7 — Prerrequisitos de simulación
+
+- [x] Exigir una actividad SVP persistida cuyo nombre coincida con la tarea configurada para el origen seleccionado; las actividades no registradas no se pueden seleccionar.
+- [x] Exigir un usuario de prueba registrado (`demo` o `userN`) y usar su identidad solo para la solicitud simulada; restaurar el token previo al finalizar.
+- [ ] Validar un evento end-to-end exitoso con una actividad de origen registrada y un usuario de prueba persistido en Neon.
+
+Evidencia: `npm run check`, `npm run test:api` (23 pruebas) y `npm run build` pasan; la vista del preview confirma el bloqueo si no hay una actividad de origen registrada. La prueba E2E de Playwright quedó bloqueada porque el Chromium instalado no puede cargar `libnspr4.so` en este entorno.
