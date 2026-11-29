@@ -382,19 +382,18 @@ Request:
   "lock_id": "lock_555",
   "object_revision": 12,
   "property_changes": [{"property": "level", "from": 1, "to": 2}],
-  "market_value_points": 50.0,
   "reason": "Level 2 Evolution"
 }
 ```
 
-Vault is authoritative for the object's verified properties. Agent default, pending confirmation: Vault publishes the demand-based point-denominated market price. SVP validates the signed platform, object reference, owner, active base lock, and monotonic object revision, then records an immutable valuation event. Appreciation or depreciation does **not** mint, burn, unlock, or change the 1:1 base lock. An upgraded object's additional consideration is settled separately from its base lock.
+Vault is authoritative for the object's identity and verified gameplay properties; SVP is authoritative for every valuation denominated in SVP points and every point transaction. Vault submits signed property/revision evidence to SVP. SVP validates the platform, object reference, owner, active base lock, and monotonic revision, then records the valuation event and any resulting point transaction. Dynamic valuation does **not** mint, burn, unlock, or change the item's immutable 1:1 base cost. Any separately priced property/upgrade purchase is executed and recorded by SVP under the still-to-be-confirmed pricing and consent rules.
 
 Response `200 OK`:
 ```json
 {
   "status": "valuation_recorded",
   "reference_id": "inv_obj_998",
-  "market_value_points": 50.0,
+  "valuation_status": "recorded_by_svp",
   "points_balance_changed": false
 }
 ```
@@ -493,7 +492,7 @@ Response `200 OK`:
 | `/api/v1/users/{user_id}/balance` | GET | JWT or M2M HMAC | Balance + formula breakdown |
 | `/api/v1/activities` | GET | Public | Catalog and similar-activity divisor |
 | `/api/v1/users/{user_id}/spend` | POST | User JWT + platform | Freeze/spend points (asset creation) |
-| `/api/v1/valuations` | POST | M2M HMAC | Report Vault object properties and market price; no point issuance |
+| `/api/v1/valuations` | POST | M2M HMAC | Submit Vault property revisions for SVP-side point valuation; no point issuance |
 | `/api/v1/users/{user_id}/release` | POST | User JWT + platform | Release base points when object is destroyed |
 | `/api/v1/objects/{object_id}/transfer` | POST | Vault M2M HMAC | Proposed: atomically release seller base lock and lock same amount for buyer |
 
@@ -505,13 +504,13 @@ The Inventory (and any platform with appreciable assets, e.g. Ranking with chara
 
 ### 7.1 Golden Rule
 
-Vault is authoritative for object registration, legitimacy, and gameplay properties. Agent recommendation, pending confirmation: Vault should also publish the demand-based object market price. SVP is authoritative for user identity, available/frozen point balances, and the base lock. SVP validates Vault's signed reports and records property/price changes, but valuation never mints, burns, or reprices the immutable base lock.
+Vault is authoritative for object registration, legitimacy, and gameplay properties. SVP is authoritative for user identity, available/frozen point balances, the immutable item-to-point-cost mapping, point-denominated valuation, and all point transactions. Vault reports signed property changes; SVP validates and records their valuation under rules still to be defined. Dynamic property valuation never mints, burns, or reprices the immutable base item cost.
 
 ### 7.2 Asset Lifecycle
 
 ```text
 Create base object: available points → fixed base amount frozen [POST /spend]
-Upgrade/downgrade:  Vault changes properties and market price  [POST /valuations; no SVP point balance change]
+Upgrade/downgrade:  Vault reports property changes; SVP validates valuation [POST /valuations; no point change unless SVP confirms a separate purchase]
 Transfer object:    seller base lock released; same amount locked for buyer [POST /objects/{object_id}/transfer]
 Destroy object:     current owner's original base lock → available [POST /release]
 Upgrade payment:    separate from base lock; payment rail/settlement still to be specified
@@ -536,7 +535,7 @@ Gameplay appreciation changed object A's market value only; it did not create ex
 
 **Suggested strategies:**
 
-1. **Property changes:** Vault records upgrades/nerfs and the resulting market price through `/valuations`; SVP's point balances and original base lock do not change.
+1. **Property changes:** Vault reports verified property revisions through `/valuations`; SVP validates and records any point-denominated valuation. Property updates alone do not change SVP balances or the immutable item cost.
 2. **Object transfer:** Vault finalizes an authorized sale and calls `/api/v1/objects/{object_id}/transfer`; SVP atomically releases the seller's fixed base lock and locks the same base amount from the buyer. Do not mutate the existing lock's owner in place.
 3. **Upgrade consideration:** treat payment for owner-funded upgrades separately from the base-lock handoff. The v1 settlement rail (SVP points or cash), recipient, and pricing rule must be specified before implementing premiums.
 
@@ -600,7 +599,7 @@ Implement the mock first (same interface as the real client) so frontend develop
 | 7 | Activity definition | Formal work performed by a registered user, organized by domain and similar-activity code (e.g. hairdresser within hairdressing). |
 | 8 | Base lock | Each object has a fixed base-point lock; destroy returns the original amount. A sale releases the seller's lock and locks the same base amount from the buyer atomically. |
 | 9 | Object economy | Vault validates objects/properties and reports market value; appreciation/depreciation does not change SVP supply or base lock. Upgrade consideration is separate. |
-| 10 | Gameplay | Vault owns object/property/demand records; communicate property revisions and point-denominated market price via `/valuations`. |
+| 10 | Gameplay | Vault owns object/property records; SVP owns point-denominated valuation and all point transactions. Vault submits signed property revisions to SVP via `/valuations`. |
 
 ---
 
@@ -622,6 +621,7 @@ This addendum records implementation findings and user-confirmed decisions. The 
 | `/api/v1/activity`, `/api/v1/votes`, balance, spend, valuation, release and Vault transfer routes | The repository exposes different contracts, including `/api/events/results`, `/api/v1/events/results`, `/api/svp/votes`, `/api/v1/svp/votes`, `/api/points/*`, and `/api/inventory/*`. The guide's listed paths were not found as implemented routes. | A client built directly against v1 endpoints will not interoperate with the current API. |
 | SVP-issued user JWT and signed per-platform M2M requests (`x-platform-id`, key ID, timestamp, nonce, HMAC signature) | User vote routes use the existing `requireAuth` middleware; external event routes rely on the optional shared webhook secret and identity links. The inspected event routes do not validate the target HMAC headers or a Bearer JWT. | Identity and M2M authentication contracts are not aligned. |
 | Spending freezes points in an `asset_lock`; melting releases the frozen base | Current inventory routes use a points wallet and ledger with inventory purchase/lifecycle operations; the guide's `spend` / `release` lock contract and `asset_locks` model were not found. | The permanent-earned / available / frozen accounting model is not implemented as described in v1. |
+| SVP owns all point valuation and mutations; item cost is immutable | `inventory_catalog.price_spv` can be updated, and lifecycle transfer/destroy/transform accept optional client-provided point values/deltas. | Server-side ledger is used, but catalog cost immutability and SVP-only price determination are not enforced end-to-end. Do not treat the API as Vault-ready. |
 | Redis-backed distributed rate limiting | The canonical vote route currently attaches `votesRateLimit`; the guide's Redis-based `distributedRateLimit.ts` requirement is not evidence of an active Redis implementation. | Confirm the production rate-limit backend before claiming distributed enforcement. |
 
 The code supports PostgreSQL and an Express backend, so the high-level database choice aligns; v1's NestJS status does not.
@@ -643,8 +643,9 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 - v1 is the target integration specification; its endpoint set is authoritative. Contributions added to the API contract must be implemented, not left as documentation-only proposals.
 - Target formula: `((global_votes + local_votes) / worldwide_similar_activities_count) * registered_user_activity_hours + svp_voting_bonus`. The clarified example produces 48 points before bonus: `((1200 + 1200) / 150) * 3`.
 - Global/local example: a global hair-salon activity and a local hair-salon brand are rated; the similar-activity denominator is the relevant hairdresser activity population.
-- Vault is a linked inventory/trading platform. SVP remains the source of truth for points. Points converted to Vault objects remain in SVP but are locked and unavailable for SVP spending/transfers until converted back.
-- Object properties gained/lost through gameplay and market demand can change the object's Vault market price, denominated in points. This is object valuation, not permission to mint or alter SVP points outside the defined conversion/settlement rules.
+- Vault is a linked inventory platform. SVP remains the source of truth for points, point valuation, and every transaction involving points. Vault does not maintain a parallel SVP balance or execute point transactions independently.
+- Vault items and their associated properties are acquired using SVP points. Each item has an immutable 1:1 mapping to its point cost (one fixed base cost per item); an existing item's base point cost cannot be repriced. Item properties may change dynamically through gameplay and demand, and these changes do not alter SVP point supply or the fixed item cost by themselves.
+- Dynamic property valuation is recorded/authorized through SVP. The precise relationship between a property's market valuation, the immutable item cost, and any optional upgrade purchase/compensation still needs definition; do not infer that property appreciation changes the item's purchase cost or creates points.
 
 ### E. Clarifications and implementation checklist — 2026-11-28
 
@@ -654,11 +655,12 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 - [x] An activity is formal work performed by a worker within a domain. Similar activities are the specific jobs/tasks within that domain (e.g. hairdresser in hairdressing); global activity and local brand are different scopes.
 - [x] Reported work hours belong to a registered SVP user and are evidenced by their work time-card and payslip.
 - [x] `svp_voting_bonus` is an additional incentive for participation on SVP or linked platforms; it is not a multiplier on votes.
+- [x] Each Vault item has an immutable one-to-one mapping to its SVP point cost; an existing item's base cost does not change. Items and associated properties are acquired with SVP points.
+- [x] Item properties may change dynamically through gameplay and demand. Those changes do not change the item's immutable base cost or create/destroy SVP points.
+- [x] SVP alone determines/records point-denominated valuations and executes/records every point transaction; Vault supplies object identity and verified property data, not a parallel point ledger.
 - [x] A given object has a fixed base creation lock. Example: creating a base object locks 20 points; destroying it releases those same 20.
-- [x] On sale/transfer, the seller's original base lock is released and the same base amount is locked from the buyer. This base-lock handoff is separate from payment for upgrades.
-- [x] Upgrade/property compensation is separate from the immutable base lock and belongs to the owner of those upgrades; whether upgrade rights transfer with the object is still open.
+- [x] On sale/transfer, the seller's original base lock is released and the same base amount is locked from the buyer. This base-lock handoff is separate from any property/upgrade consideration.
 - [x] Vault registers objects and verifies their legitimacy. SVP remains the source of truth for points and lock balances.
-- [x] Gameplay changes and demand affect the object's market value; they do not change SVP point supply or the fixed base lock by themselves.
 - [x] v1 remains the target API; contributions to API contracts must be implemented. The base-lock handoff behavior is confirmed, but the specific transfer endpoint below is an agent-proposed addition pending review; the current backend has not been migrated.
 
 #### Agent security defaults adopted in the target contract
@@ -679,15 +681,23 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 - [ ] Set exact bonus triggers, award amount, period/cap, and anti-Sybil conditions for eligible participation actions on SVP or linked platforms.
 - [ ] Set point precision/rounding and formula-version rules. Agent default: preserve full calculation inputs and use a fixed ledger precision; round only for display.
 
-**SVP balance semantics**
+**SVP balance and transaction semantics**
 
-- [ ] Define `lock_asset: false`: what internal SVP action consumes/transfers these points, and how is it represented in the ledger? The user's rule is that points stay within SVP; do not implement a burn or external transfer without an explicit policy.
+- [ ] Define `lock_asset: false`: what SVP-internal action consumes/transfers these points, and how is it represented in the SVP ledger? SVP is the only transaction venue; do not implement a burn, external transfer, or balance mutation inside Vault without explicit policy.
+- [ ] Confirm exact point precision, rounding, fees (if any), and whether any SVP-point transactions can occur outside the Vault item purchase/lock lifecycle.
 
-**Vault trading and conversion**
+**Vault items, immutable cost, and dynamic properties**
 
-- [ ] Clarify whether “users might purchase points to acquire” means fiat purchases of SVP points. If yes, define pricing, payment provider, settlement/chargeback/refund rules, compliance, and whether purchased points count as earned history or a separate balance category before implementation; do not credit points on an unconfirmed payment.
-- [ ] Choose the upgrade-consideration rail for v1: SVP-point transfer or cash. Agent recommendation: start with SVP points only; keep cash out of v1. Confirm the pricing rule and recipient for upgrade compensation, and whether those upgrade rights follow the object or remain with the prior owner; keep this settlement separate from the fixed base-lock handoff.
-- [ ] Review the agent-proposed `POST /api/v1/objects/{object_id}/transfer` contract and confirm the consent fields and Vault's responsibility for authenticating both parties. SVP checks owner, active lock, buyer balance, and atomically releases/re-locks the same base amount; `transfer_id` is unique.
-- [ ] Confirm Vault as the authoritative source for demand-based market price and define revision ordering/stale-update handling. Vault's object legitimacy/property authority is confirmed; its price-setting authority is the agent default.
+- [ ] Define the immutable key for the 1:1 mapping (item ID, SKU, or version), whether it means one fixed point price per item identity, and how reissued/replaced items or new versions receive new costs without changing history.
+- [ ] Set the exact base point cost for each Vault item and determine whether quantity purchases simply multiply that fixed cost or whether SVP-authorized fees/discounts exist.
+- [ ] Clarify whether dynamic property upgrades are purchased separately for SVP points, and specify their price/recipient, authorization and consent, and whether upgrade ownership follows the object on transfer. All point transactions remain SVP-owned and executed.
+- [ ] Define the valuation rule for dynamic properties: affected attributes, demand inputs, precision/bounds, revision ordering and stale-update handling. SVP is the point-valuation authority; valuation cannot modify immutable item cost or SVP point supply.
+- [ ] Review the proposed `POST /api/v1/objects/{object_id}/transfer` contract and confirm the consent fields and Vault's responsibility for authenticating both parties. SVP checks owner, active lock, buyer balance, and atomically releases/re-locks the same base amount; `transfer_id` is unique.
+- [ ] Confirm whether object sale settlement is only the fixed base-lock handoff or also a separate SVP-points payment for dynamic properties/upgrades; specify payer, payee, and whether the lock transfer is accompanied by a point transfer.
+
+**External activity and platform onboarding**
+
+- [ ] For each linked platform, identify the system owner/technical contact, platform ID, scopes, user identity/consent linking, expected volume, retry/SLA, and evidence of activity reports. Do not share secrets in this checklist.
+- [ ] Confirm whether any SVP points may ever be purchased with fiat; this is not implied by Vault purchasing items with already-held SVP points and is out of current implementation scope unless explicitly requested.
 
 These are the remaining business decisions. The security protocol, idempotency behavior, anchor cadence, callback posture, and deployment gate above are agent-selected defaults and do not need additional security-design input unless the user wants to change them.

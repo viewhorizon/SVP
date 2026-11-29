@@ -2,7 +2,9 @@
 
 ## Propósito
 
-SVP convierte trabajo y actividad monitoreados en puntos. Los votos locales y globales son señales de entrada a la fórmula; no son dinero ni una instrucción para comprar bienes o servicios. No se ha definido una relación entre votos y compras.
+SVP convierte trabajo y actividad monitoreados en puntos. Los votos locales y globales son señales de entrada a la fórmula. Vault es una plataforma externa de inventario vinculada: sus artículos y propiedades se adquieren usando puntos SVP. SVP es la fuente única de valoración en puntos y de todas las transacciones que los involucren; Vault mantiene el dominio de objetos y sus propiedades, no un ledger de puntos paralelo.
+
+La relación entre un artículo y su coste base en puntos es inmutable 1:1 (un coste fijo por artículo); las propiedades del objeto son dinámicas. Cambios de propiedades/demanda pueden cambiar la valoración del objeto, pero no el coste base registrado ni la oferta/saldo de puntos por sí mismos. La definición operativa del coste, cambios de versión de artículo y precio de mejoras queda pendiente en el checklist de `docs/SVP_Integration_Guide_v1_EN.md`.
 
 ## Unidad operativa
 

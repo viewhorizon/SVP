@@ -9,9 +9,12 @@ Este documento es el mapa canónico para evitar duplicar agentes, scripts, contr
 ## Flujo principal
 
 ```text
-Dominio (origen) -> actividades vinculadas -> actividad registrada -> voto/monitoreo
-  -> fórmula de conversión (votos locales/globales + tiempo validado) -> puntos
+Actividad validada + votos locales/globales -> fórmula SVP -> puntos en SVP
+  -> compra/bloqueo de artículo Vault por transacción SVP
+  -> cambios dinámicos de propiedades/valoración comunicados por Vault -> registro SVP
 ```
+
+SVP conserva la autoridad única sobre saldo, valoración en puntos y transacciones de puntos. Vault administra la legitimidad y propiedades del objeto. Cada artículo conserva un coste base en puntos inmutable 1:1; las propiedades dinámicas no reescriben ese coste ni emiten/destruyen puntos. La interfaz y los endpoints actuales se deben considerar implementación parcial hasta que el checklist de `docs/SVP_Integration_Guide_v1_EN.md` y los contratos de inventario se alineen con estas reglas.
 
 La demo define los vínculos en `SIMULATION_DOMAIN_LINKS` (`src/SPVSystem.tsx`): Panadería → Panadero/Vendedor/Limpieza; Restaurante → Cocinero/Mesero/Limpieza; Peluquería → Peluquero/Recepcionista/Limpieza. La relación es de demostración y aún no está persistida en backend.
 
@@ -64,7 +67,7 @@ El dashboard y las integraciones usan el endpoint canónico `POST /api/svp/votes
 
 ### Inventario y puntos SVP
 
-`InventoryPanel.tsx` consume el catálogo y la colección del usuario desde `/api/inventory/*`, presenta el saldo de sesión y llama `/api/inventory/purchase` con clave de idempotencia. El backend debita `points_ledger`, entrega `user_inventory`, actualiza existencias y registra `cross_system_transactions`/`inventory_ledger_events` dentro de la transacción. En la base activa consultada el saldo responde, pero `/api/inventory/catalog` y `/api/inventory/me` devuelven 500 porque faltan las tablas creadas por `backend/sql/20260320_inventory_liveops_inventory.sql`; el panel muestra el error específico y no simula catálogo. Esta migración incluye semillas de demostración y no se ejecutó en esta revisión. Requiere autorización explícita antes de modificar la base activa. El selector de simulación se restringió al único origen de inventario declarado como simulado; no representa conexión con proveedor externo.
+`InventoryPanel.tsx` consulta catálogo, artículos del usuario y saldo desde `/api/inventory/*`; compra con clave de idempotencia. El backend debita `points_ledger`, entrega `user_inventory`, actualiza existencias y registra transacciones dentro de una transacción. Esto demuestra una compra interna MVP, pero no una integración real de Vault ni conformidad con el coste inmutable: `inventory_catalog.price_spv` es mutable y el flujo actual consume puntos, no representa el lock/release de base points descrito en el contrato objetivo. La tabla y el catálogo no estaban disponibles en la base activa al momento de la última verificación; la migración con semillas no se ejecutó y no debe aplicarse sin aprobación. El selector de simulación solo es una demo sin conexión externa. Las nuevas reglas de Vault (coste 1:1 inmutable, propiedades dinámicas, valoración y transacciones de puntos exclusivamente en SVP) y el checklist de decisiones están en `docs/SVP_Integration_Guide_v1_EN.md` y `docs/LEGACY_DECISIONS.md`.
 
 ### Migraciones
 
