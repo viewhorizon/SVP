@@ -84,9 +84,10 @@ El Neon conectado tenía solo tablas `spv_*`. Preparé en una rama temporal las 
 - Flujo recomendado:
   - La app externa envia resultados a SVP (`POST /api/events/results`).
   - SVP valida, calcula base de puntos y persiste en DB.
-  - Regla principal de calculo base: `activityHours * votosTotales`.
+  - Regla principal de calculo base actualmente implementada: `activityHours * votosTotales`; no es aún la fórmula objetivo confirmada en `docs/SVP_Integration_Guide_v1_EN.md`.
   - `score` se usa como senal de logro (achievement) cuando aplique por gameplay o votacion de logros.
   - La app externa no escribe directo en la DB de SVP.
+- **Bloqueo de seguridad antes de onboarding:** `POST /api/events/validate` y `POST /api/events/results` solo validan `x-webhook-secret` cuando `WEBHOOK_SHARED_SECRET` está definido; si falta, actualmente aceptan solicitudes sin autenticación. Tampoco aplican el HMAC/JWT M2M objetivo. No exponer estos endpoints a partners/Internet hasta implementar autenticación obligatoria, replay protection persistida e idempotencia conforme al guide y pasar pruebas de contrato. La lista de decisiones de negocio está en la sección “Still needs a business or product decision” del guide; no incluir secretos en esa respuesta.
 - Vinculacion de identidad federada:
   - `POST /api/identity/link` para mapear `sourceApp + externalUserId` -> `svpUserId`.
   - `GET /api/identity/link` para resolver una vinculacion.

@@ -701,3 +701,20 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 - [ ] Confirm whether any SVP points may ever be purchased with fiat; this is not implied by Vault purchasing items with already-held SVP points and is out of current implementation scope unless explicitly requested.
 
 These are the remaining business decisions. The security protocol, idempotency behavior, anchor cadence, callback posture, and deployment gate above are agent-selected defaults and do not need additional security-design input unless the user wants to change them.
+
+#### Decision response form
+
+Reply with the IDs and chosen values. “Use default” accepts the agent default stated in the matching checklist item. “Defer” keeps that capability out of production scope; it must not be guessed by implementation. Do not include credentials, raw time-card/payslip files, or other personal data here.
+
+- **F1 — Denominator:** unit, active-worker definition, zero/minimum behavior, snapshot/version requirements:
+- **F2 — Votes:** local/global target identity, duplicate handling, threshold `N`, moderation/evidence owner:
+- **F3 — Work evidence:** reviewer/verification flow, correction/dispute handling, maximum period, retention:
+- **F4 — Bonus:** qualifying actions, award, period/cap, anti-Sybil rule:
+- **F5 — Formula precision:** rounding/precision and formula-version transition:
+- **T1 — Non-lock spending:** meaning of `lock_asset:false`; transaction types, fees, or explicitly “defer”:
+- **V1 — Item cost identity:** immutable key/version and initial base cost per item/SKU:
+- **V2 — Quantity and upgrades:** quantity pricing, fees/discounts, upgrade cost/recipient, consent/ownership:
+- **V3 — Dynamic valuation:** attributes, permitted inputs, bounds/precision, revision ordering/stale updates:
+- **V4 — Transfer settlement:** parties’ consent proof, Vault authentication responsibility, base-lock-only vs additional payment:
+- **I1 — Platform onboarding:** owner/contact, platform ID, scopes, identity/consent model, expected volume, retry/SLA, evidence source (no secrets):
+- **I2 — Fiat purchase of points:** yes/no/defer; any “yes” requires a separate compliance and payment design review before implementation:

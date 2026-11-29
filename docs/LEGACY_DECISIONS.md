@@ -4,14 +4,15 @@
 
 Este registro evita eliminar o congelar código fundamental por una inferencia. Cada descarte, reclasificación o compatibilidad histórica debe indicar evidencia y reemplazo.
 
-## 2026-09-06 — `src/services/spvApi.ts`
+## 2026-09-06 — `src/services/spvApi.ts` (clasificación corregida 2026-11-29)
 
-- **Decisión inicial revisada:** había sido descrito como cliente legacy congelado.
-- **Verificación:** el módulo contiene el contrato de actividades, votos, puntos y transacciones (`/api/activities`, `/api/svp/votes`, `/api/points`, `/api/transactions`). `backend/API_DOCS.md` documenta esos endpoints como integración externa y los tests de contrato usan `/api/svp/votes` y `/api/points`.
-- **Decisión correcta:** conservarlo y reclasificarlo como adaptador de integración externa.
-- **Razón:** plataformas externas suscritas al SVP pueden depender de ese contrato aunque el dashboard interno use `neonClient.ts`.
-- **Acción:** no se eliminó ni se congeló la lógica; se corrigió únicamente la documentación y el comentario de responsabilidad.
-- **Regla:** cualquier cambio de estos endpoints requiere revisión de compatibilidad, idempotencia y pruebas de contrato.
+- **Afirmación anterior corregida:** este módulo no es un endpoint del servidor ni evidencia de que una plataforma externa esté conectada. Es un cliente HTTP del frontend importado por `src/hooks/useSpv.ts`.
+- **Evidencia:** sus helpers activos del hook son `getSpvBootstrapState` y `castVote`; el último llama `POST /api/svp/votes`. Las otras funciones llaman rutas parciales/no alineadas y no son consumidoras del hook activo. La tabla completa función→llamador→ruta→schema→persistencia está en `docs/SYSTEM_INDEX.md`.
+- **Contrato externo real del backend:** las plataformas llaman rutas servidoras, no este archivo: `POST /api/events/results` para ingesta de actividad externa, `POST /api/events/validate` para previsualización y `/api/identity/link` para vinculación; `POST /api/svp/votes` es el contrato canónico de voto. Referencia: `backend/API_DOCS.md`, `backend/src/routes/events.routes.ts` y `backend/src/routes/svp/votes.routes.ts`.
+- **Decisión:** conservar `spvApi.ts` como adaptador de frontend y no congelarlo ni eliminarlo por presunción; no presentarlo como SDK o servicio de integración para terceros. La existencia de documentación/endpoints no demuestra que haya socios externos desplegados.
+- **Diferencia importante:** el demo de `src/SPVSystem.tsx` llama `castVote` con metadatos de origen; no ejecuta `/api/events/results` ni valida identidad externa, horas o evidencia de trabajo. Es una prueba del voto SVP, no una simulación integral de ingesta M2M.
+- **Riesgo abierto:** en `events.routes.ts`, validate/results aceptan solicitudes sin secret cuando `WEBHOOK_SHARED_SECRET` no está configurado y no aplican HMAC/JWT. La incorporación de plataformas externas queda bloqueada hasta implementar y probar el esquema M2M objetivo documentado en la guía.
+- **Regla:** cambios en contratos requieren revisión de compatibilidad, autenticación/autorización, idempotencia y pruebas contractuales. No retirar helpers sin consumidor hasta registrar impacto y sustitución.
 
 ## 2026-09-06 — Runners históricos de migración
 

@@ -29,7 +29,8 @@ Conclusión: antes de este documento no existía un checklist integral que relac
 - [~] MVC clásico completo: existe separación Controller/Service/Model funcional, pero no hay clases o directorios MVC explícitos; las rutas contienen parte de la orquestación de transacciones.
 - [ ] Contratos tipados compartidos entre frontend y backend; actualmente hay interfaces duplicadas en frontend y schemas/backend separados.
 - [x] Se creó `docs/SYSTEM_INDEX.md` como índice canónico; los runners históricos quedan documentados y no se modifican sin decisión explícita.
-- [~] `spvApi.ts` tiene un mapa función→consumidor→ruta→schema→tablas en `docs/SYSTEM_INDEX.md`; el único consumidor encontrado es interno (`useSpv.ts`). No hay evidencia local de suscriptores externos ni se afirma compatibilidad fuera del repositorio.
+  - [x] `spvApi.ts` está clasificado como cliente HTTP del frontend, no como endpoint/SDK externo; `useSpv.ts` es su único importador. Los endpoints de integración externa están en el backend (`/api/events/*`, `/api/identity/link`) y el contrato de voto en `/api/svp/votes`; el mapa función→ruta→persistencia está en `docs/SYSTEM_INDEX.md`.
+
 - [x] La arquitectura MVC queda indexada como `vista → hook → cliente apropiado → controlador → modelo/Neon`; las funciones sin ruta están marcadas y el adaptador no se eliminó por suposición.
 
 ### 2. Frontend con propósito
@@ -75,9 +76,10 @@ Conclusión: antes de este documento no existía un checklist integral que relac
 
 ### 5. Simulación y observabilidad
 
-- [x] Los dominios Inventory/CRM/E-commerce representan actividades externas suscritas al SVP.
-- [x] La actividad externa se valida en el controlador y se registra con `externalDomain`, `externalReference`, `operationId` y `valueUnit: SVP_POINTS`.
-- [x] El flujo de simulación ejecuta actividad externa → voto → valor SVP → saldo → historial → tarea/objetivo.
+  - [~] La UI ofrece únicamente `Inventario externo (simulado)` como etiqueta de origen; no representa conexiones activas de Inventory/CRM/E-commerce.
+  - [~] La demo usa una actividad persistida y llama `POST /api/svp/votes` con metadatos `externalDomain`/`externalReference`. No ejerce el contrato de ingesta `POST /api/events/results`, no valida identidad M2M/horas/evidencia ni demuestra una plataforma suscrita.
+  - [~] El voto canónico registra puntos/ledger y puede actualizar historial/tarea según datos asociados. No documentar el flujo como ingesta externa integral; la ruta externa actual usa fórmula/rate/policy distinta y su seguridad aún no cumple el M2M objetivo.
+
 - [x] Los eventos sirven como feedback visual y consola de operación.
 - [~] Cotización, comercio o uso de puntos como propiedad de inventario gamer queda preparado por trazabilidad, pero requiere un mercado/reglas externas antes de considerarse valor negociable.
 - [x] Backend agrega `x-request-id` y logs estructurados de método, ruta, status y duración.
@@ -142,7 +144,7 @@ Conclusión: antes de este documento no existía un checklist integral que relac
 
 El sistema podrá considerarse íntegro para release cuando todos los P0 estén resueltos, cada panel operativo tenga un test de contrato, el flujo de scoring real tenga pruebas API y E2E, los fallbacks estén señalizados como demo y Playwright pase en CI con artefactos guardados.
 
-Última auditoría: 2026-11-25.
+Última auditoría documental: 2026-11-29. La validación de código/DB reportada en los párrafos anteriores corresponde a ejecuciones previas y no implica que esta revisión haya reejecutado esos comandos ni actualizado el estado de despliegue.
 
 ## Términos en lenguaje sencillo
 

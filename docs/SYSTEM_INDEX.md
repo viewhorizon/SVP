@@ -16,9 +16,9 @@ Actividad validada + votos locales/globales -> fórmula SVP -> puntos en SVP
 
 SVP conserva la autoridad única sobre saldo, valoración en puntos y transacciones de puntos. Vault administra la legitimidad y propiedades del objeto. Cada artículo conserva un coste base en puntos inmutable 1:1; las propiedades dinámicas no reescriben ese coste ni emiten/destruyen puntos. La interfaz y los endpoints actuales se deben considerar implementación parcial hasta que el checklist de `docs/SVP_Integration_Guide_v1_EN.md` y los contratos de inventario se alineen con estas reglas.
 
-La demo define los vínculos en `SIMULATION_DOMAIN_LINKS` (`src/SPVSystem.tsx`): Panadería → Panadero/Vendedor/Limpieza; Restaurante → Cocinero/Mesero/Limpieza; Peluquería → Peluquero/Recepcionista/Limpieza. La relación es de demostración y aún no está persistida en backend.
+La simulación actual ofrece solo `Inventario externo (simulado)` y una actividad existente; su llamada usa `POST /api/svp/votes` con metadatos de origen. No hay selector CRM/E-commerce ni conexiones de plataforma activas demostradas por esta vista. No confundir este flujo de prueba con la ingesta de eventos externos.
 
-El dashboard y las integraciones usan el endpoint canónico `POST /api/svp/votes`, que calcula puntos con `point_rules`, escribe `points_ledger` y conserva el historial y la propagación de progreso a tareas vinculadas. Los votos sirven como insumo de conversión; no hay requisito documentado de usar votos para comprar.
+Hay dos contratos servidor distintos: (1) voto SVP, `POST /api/svp/votes`, usado por el dashboard a través de `spvApi.castVote`; calcula puntos con `point_rules`, escribe `points_ledger` y puede conservar historial/propagar progreso; (2) ingesta de actividad externa, `POST /api/events/results`, con previsualización en `/api/events/validate` y vínculo de identidad en `/api/identity/link`. La ingesta externa actual calcula `activityHours * totalVotes` (más rate y policy), no la fórmula objetivo del guide. La ruta actualmente permite solicitudes sin credencial cuando `WEBHOOK_SHARED_SECRET` no está configurado; no abrir a partners antes de seguridad M2M obligatoria y pruebas. El voto sirve como insumo de conversión; no implica compra.
 
 ## Puntos canónicos
 
@@ -30,7 +30,7 @@ El dashboard y las integraciones usan el endpoint canónico `POST /api/svp/votes
 | Estado SVP | `src/hooks/useSpv.ts` | No crear otro hook paralelo para votos |
 | Cliente HTTP base | `src/services/httpClient.ts` | Toda llamada nueva debe reutilizar `requestJSON` |
 | Cliente API MVP Neon | `src/services/neonClient.ts` | Lecturas del modelo SPV; los votos pasan por el cliente autenticado `spvApi.ts` |
-| Adaptador de API del dashboard | `src/services/spvApi.ts` | Bootstrap de sesión y voto canónico activos; helpers de escritura de puntos se conservan pero no se exponen en la UI hasta resolver identidad/autorización. No hay evidencia de consumidores externos en este repositorio |
+| Cliente HTTP del frontend SVP | `src/services/spvApi.ts` | Lo importa `src/hooks/useSpv.ts`; bootstrap de sesión y voto canónico activos. No es un endpoint ni un SDK para plataformas externas. Los helpers sin consumidor se conservan por ahora y su situación está mapeada abajo |
 | Rutas del backend | `backend/src/routes/index.ts` | Registrar cada router una sola vez |
 | Controlador MVP | `backend/src/routes/spvMvp.routes.ts` | Rutas de lectura y operaciones MVP distintas de voto |
 | Modelo/persistencia | `backend/src/db`, `backend/sql` | Queries parametrizadas y migraciones versionadas |
@@ -87,4 +87,4 @@ El dashboard y las integraciones usan el endpoint canónico `POST /api/svp/votes
 6. Toda nueva migración debe ser incremental, versionada y ejecutable una sola vez.
 7. Si una pieza legacy debe permanecer, documentar su motivo y prohibir nuevas dependencias.
 
-Última revisión: 2026-11-25.
+Última revisión: 2026-11-29.
