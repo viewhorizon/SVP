@@ -24,7 +24,9 @@ interface SimulationEvent {
 }
 
 const SIMULATION_DOMAIN_LINKS = [
-  { id: "inventory", label: "Inventario externo (simulado)", activities: [] },
+  { id: "bakery", label: "Panadería (demo)", activities: ["Panadero", "Vendedor", "Limpieza"] },
+  { id: "restaurant", label: "Restaurante (demo)", activities: ["Cocinero", "Mesero", "Limpieza"] },
+  { id: "salon", label: "Peluquería (demo)", activities: ["Peluquero", "Recepcionista", "Limpieza"] },
 ] as const;
 
 const normalizeActivityName = (name: string) =>
@@ -105,7 +107,7 @@ export default function SPVSystem() {
   const [activeTab, setActiveTab] = useState<TabId>("activities");
   const [simulationMode, setSimulationMode] = useState(false);
   const [simulationEvents, setSimulationEvents] = useState<SimulationEvent[]>([]);
-  const [selectedOriginId, setSelectedOriginId] = useState<string>("inventory");
+  const [selectedOriginId, setSelectedOriginId] = useState<string>("bakery");
   const [selectedSimulationActivity, setSelectedSimulationActivity] = useState<string>("");
   const [historyFilter, setHistoryFilter] = useState("");
   const [showDataTable, setShowDataTable] = useState(false);
@@ -135,7 +137,6 @@ export default function SPVSystem() {
 
   const selectedOrigin = SIMULATION_DOMAIN_LINKS.find((origin) => origin.id === selectedOriginId) ?? SIMULATION_DOMAIN_LINKS[0];
   const activitiesForSelectedOrigin = useMemo(() => {
-    if (selectedOrigin.id === "inventory") return activities;
     const linkedNames = new Set(selectedOrigin.activities.map(normalizeActivityName));
     return activities.filter((activity) => linkedNames.has(normalizeActivityName(activity.name)));
   }, [activities, selectedOrigin]);
@@ -384,7 +385,7 @@ export default function SPVSystem() {
               Simulación SVP · plataforma externa sin conexión
             </span>
             <InfoPopover label="Información sobre la simulación">
-              El origen seleccionado es una etiqueta de prueba, no una conexión externa. Para Inventario externo (simulado), elige una actividad SVP registrada y prueba el contrato de votos. El sistema no consulta ni sincroniza artículos, existencias ni objetos de la plataforma de inventario.
+              El origen seleccionado filtra las actividades de demostración relacionadas. Solo puedes enviar el evento si la actividad correspondiente está registrada en SVP; las relaciones son configuración local de demo, no una conexión externa ni asociaciones guardadas en backend.
             </InfoPopover>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -415,26 +416,20 @@ export default function SPVSystem() {
                 aria-label={`Actividad vinculada a ${selectedOrigin.label}`}
               >
                 <option value="">Seleccionar actividad</option>
-                {selectedOrigin.id === "inventory"
-                  ? activitiesForSelectedOrigin.map((activity) => (
-                    <option key={activity.id} value={activity.id}>
-                      {activity.name} ({activity.type === "global" ? "global" : "local"})
+                {selectedOrigin.activities.map((activityName) => {
+                  const registeredActivity = activitiesForSelectedOrigin.find(
+                    (activity) => normalizeActivityName(activity.name) === normalizeActivityName(activityName),
+                  );
+                  return (
+                    <option
+                      key={activityName}
+                      value={registeredActivity?.id ?? `unregistered:${activityName}`}
+                      disabled={!registeredActivity}
+                    >
+                      {activityName}{registeredActivity ? ` (${registeredActivity.type === "global" ? "global" : "local"})` : " (no registrada)"}
                     </option>
-                  ))
-                  : selectedOrigin.activities.map((activityName) => {
-                    const registeredActivity = activitiesForSelectedOrigin.find(
-                      (activity) => normalizeActivityName(activity.name) === normalizeActivityName(activityName),
-                    );
-                    return (
-                      <option
-                        key={activityName}
-                        value={registeredActivity?.id ?? `unregistered:${activityName}`}
-                        disabled={!registeredActivity}
-                      >
-                        {activityName}{registeredActivity ? "" : " (no registrada)"}
-                      </option>
-                    );
-                  })}
+                  );
+                })}
               </select>
               <button
                 type="button"

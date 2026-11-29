@@ -11,7 +11,7 @@ Votos no son compras. La demo tiene relaciones configuradas en `SIMULATION_DOMAI
 - Dashboard: `src/hooks/useSpv.ts` llama al bootstrap de sesión y `POST /api/svp/votes` mediante `src/services/spvApi.ts`, que adjunta el Bearer token. No se encontró consumidor externo en el repo.
 - Contrato único: `backend/src/routes/svp/votes.routes.ts` calcula puntos con `point_rules`, persiste `votes`/`points_ledger` y, cuando la actividad MVP existe, registra historial y progreso de tarea dentro de la misma transacción.
 - Tiempo y evidencia laboral: no está completo de extremo a extremo.
-- Inventario: rutas independientes; no se deriva de ello un requisito de compra con puntos.
+- Inventario: el catálogo y sus compras son un flujo interno distinto de la ingesta de actividades externas. `POST /api/inventory/purchase` sí debita el wallet SVP y registra el artículo/transacción en una operación transaccional; esto no significa que un voto compre un artículo ni que exista una conexión externa de Vault.
 
 ## Verificación recomendada
 
