@@ -62,31 +62,29 @@ The initial prototype was a Telegram chatbot backed by MongoDB. That architectur
 ### 2.1 Official Formula
 
 ```text
-total_points = (local_votes + global_votes) × (accumulated_hours ÷ worldwide_similar_activities_count) + svp_voting_bonus
+total_points = ((global_votes + local_votes) ÷ worldwide_similar_activities_count) × registered_user_activity_hours + svp_voting_bonus
 ```
 
 **Components:**
 
 | Term | Meaning | Defined by |
 |---|---|---|
-| `local_votes` | Votes cast within the scope of a specific platform | User |
-| `global_votes` | Votes cast within the scope of the SVP | User |
-| `accumulated_hours` | Hours of activity validated and reported by linked platforms | Client platform (source data) |
-| `worldwide_similar_activities_count` | Number of activities in the same category registered globally | SVP (anti-inflation divisor) |
-| `svp_voting_bonus` | Incentive for voting on the SVP platform | SVP |
+| `local_votes` | Votes on a local instance/brand within a domain | User |
+| `global_votes` | Votes on the domain-level activity across platforms | User |
+| `registered_user_activity_hours` | Registered user's formal work hours, verified against work time-card and payslip | Linked platform (source evidence) |
+| `worldwide_similar_activities_count` | Global population count for the matching similar-job/activity code; precise counting rule is listed below | SVP (anti-inflation divisor) |
+| `svp_voting_bonus` | Additive participation incentive for engagement on SVP or linked platforms; not a vote multiplier | SVP |
 
 ### 2.2 Definition of Activities
 
-An **activity** is a real human action — a trade, hobby or task — not an internal digital event of a game:
+An **activity** is formal work performed by a registered worker within a domain, not an internal digital event of a game. A domain can have global and local scopes (for example, hair-salon activity globally and a specific salon brand locally); similar activities are the specific jobs/tasks within that domain (for example, hairdresser).
 
-- Examples: hairdressing, bakery, cyclist, PC repair technician.
-
-Each activity belongs to a **category** (e.g. `technology`, `gastronomy`, `personal_care`, `sports`). The formula's divisor is computed per category: if there are 150 "PC repair technicians" registered globally, a user's hours are divided by 150. This balances point generation in saturated categories.
+The divisor is global for the matching similar-activity code. The clarified example uses a population of 150 similar activities/workers. The exact population unit and active-registration snapshot rule are still open; the agent's default proposal is one distinct active SVP worker profile per canonical activity code at calculation time, versioned and recorded with the ledger entry.
 
 ### 2.3 Generation Flow
 
 ```text
-User performs an activity (trade/hobby)
+Registered user performs formal work and records hours
         ↓
 Platform validates and reports hours → POST /api/v1/activity
         ↓
@@ -94,7 +92,7 @@ SVP logs hours in the user's ledger
         ↓
 User votes on activities (local/global) → POST /api/v1/votes
         ↓
-SVP computes: (votes × hours ÷ similar_activities) + bonus
+SVP computes: ((global_votes + local_votes) ÷ similar_activities_count) × registered_user_activity_hours + participation_bonus
         ↓
 Points credited (permanent)
 ```
@@ -105,7 +103,7 @@ Points earned from hours of activity represent the user's **real work** and are 
 
 - Buying an object **freezes** (locks) points; it does not destroy them.
 - Melting an object **releases** the frozen base points: the user always recovers the original investment.
-- Depreciation of an object can only subtract **earned appreciation** (available points), never the frozen base points.
+- Object depreciation changes the Vault object's properties/market value only; it never debits SVP points or changes the fixed base lock.
 
 ---
 
@@ -134,8 +132,8 @@ Mandatory technical backing: implement `distributedRateLimit.ts` with Redis to l
 
 ### 4.1 The SVP as Identity Provider (IdP)
 
-- **Forbidden:** client platforms creating their own users or authentication systems.
-- **Mandatory:** consume and validate the JWT issued by the SVP; extract the `user_id` from the token.
+- **Forbidden:** client platforms creating their own SVP users or replacing SVP authentication.
+- **Mandatory for user-facing actions:** validate the SVP-issued JWT and derive `user_id` from its `sub` claim. For M2M work reports, use an SVP identity linked to that platform with recorded user consent; do not trust a submitted `user_id` by itself.
 
 ### 4.2 User Flow
 
@@ -153,10 +151,18 @@ Header for user requests: `Authorization: Bearer <user_jwt>`
 
 ### 4.3 Platform → SVP Authentication (M2M)
 
-For background operations (hours reporting, valuations), each platform uses its service credentials in headers:
+For M2M operations (including activity reports, valuations, and Vault lock transfers), each platform signs the request with its provisioned secret. Never send the raw secret in request headers.
+
+Required headers:
 
 - `x-platform-id: <id>`
-- `x-platform-secret: <secret>`
+- `x-platform-key-id: <key-version>`
+- `x-platform-timestamp: <Unix seconds>`
+- `x-platform-nonce: <unique random value>`
+- `x-platform-signature: v1=<HMAC-SHA256 hex>`
+- `Idempotency-Key: <stable operation key>` for every mutation
+
+The canonical HMAC input is `PLATFORM_ID + "\n" + KEY_ID + "\n" + UPPERCASE_METHOD + "\n" + RAW_REQUEST_TARGET + "\n" + TIMESTAMP + "\n" + NONCE + "\n" + IDEMPOTENCY_KEY + "\n" + HEX(SHA256(raw_request_body))`. `RAW_REQUEST_TARGET` is the exact path and query string received on the wire; do not reorder query parameters or re-encode it before verification. Timestamp is base-10 Unix seconds, nonce is at least 128 random bits encoded as base64url, and digest/signature hex is lowercase. For read-only requests, use `-` as the idempotency-key value. Accept timestamps within 5 minutes; reject reused nonces for the platform. Verify and consume the nonce atomically with request processing. The signing key is provisioned once through a secure onboarding channel, stored encrypted under KMS/HSM-backed key protection, and never logged or transmitted in request headers. Rotate every 90 days, keep old/new key IDs valid for a 24-hour overlap, and revoke immediately on suspected compromise.
 
 ---
 
@@ -169,22 +175,24 @@ Any platform wishing to integrate with the SVP must provide the following inform
 | # | Field | Description | Example |
 |---|-------|-------------|---------|
 | A1 | `platform_id` | Unique identifier assigned by the SVP | `inventory-global` |
-| A2 | `platform_secret` | Service secret for M2M authentication | `••••••••` |
+| A2 | `platform_secret` | One-time provisioned HMAC signing key; never sent in request headers; stored encrypted in the SVP's KMS/HSM-backed secret store and in the partner's secret manager | `••••••••` |
 | A3 | Commercial name | Human-readable name | `Global Inventory` |
 | A4 | Platform type | Functional category | `inventory`, `ranking`, `local` |
 | A5 | Technical contact | Integration owner | `tech@platform.app` |
-| A6 | Webhook / callback URL | Asynchronous notifications from the SVP | `https://.../svp/webhook` |
+| A6 | Optional callback URL | Not used for balance/point pushes in v1; reserve for separately specified signed async events | `https://.../svp/webhook` |
 | A7 | Estimated volume | Expected reports/day (sizing) | `~5,000` |
 
 ### Block B — Activity Data (per report)
 
 | # | Field | Type | Required | Description |
 |---|-------|------|-------------|-------------|
-| B1 | `user_id` | string | Yes | Unified identity (extracted from the JWT, not created by the platform) |
-| B2 | `activity_name` | string | Yes | Real human activity (e.g. `PC Repair Technician`) |
-| B3 | `activity_hours` | float | Yes | Hours validated by the platform |
-| B4 | `session_id` | string | Yes | Traceability and idempotency |
-| B5 | `timestamp` | ISO 8601 | Yes | Moment of the report |
+| B1 | `user_id` | string | Yes | Canonical SVP identity linked to this platform with recorded user consent; never an arbitrary platform-created ID |
+| B2 | `activity_code` | string | Yes | Stable SVP taxonomy code for the similar job/activity (e.g. `hairdresser`) |
+| B3 | `activity_name` | string | Yes | Human-readable formal job/activity label |
+| B4 | `activity_hours` | float | Yes | Registered user's hours verified against their work time-card and payslip |
+| B5 | `evidence.verification_ref` | string | Yes | Opaque reference to the secure verification record; do not send raw documents |
+| B6 | `session_id` | string | Yes | Traceability and idempotency; unique per platform |
+| B7 | `timestamp` | ISO 8601 | Yes | Moment of the report |
 
 ### Block C — User Identity
 
@@ -199,7 +207,7 @@ Any platform wishing to integrate with the SVP must provide the following inform
 | # | Field | Purpose |
 |---|-------|-----------|
 | D1 | Supported activity types | Cataloging in the points engine |
-| D2 | Hours validation policy | How the platform validates before reporting (the SVP trusts the report) |
+| D2 | Hours validation policy | How the platform checks the registered user's time-card and payslip before reporting; minimize and protect evidence data |
 | D3 | Expected SLA | SVP sizing |
 | D4 | Retry strategy | Internal retry/DLQ so hours are not lost if the SVP goes down |
 
@@ -211,14 +219,19 @@ Base URL: `/api/v1`. Format: JSON. Timestamps: ISO 8601.
 
 ### 6.1 Activity Reporting (Platform → SVP)
 
-**`POST /api/v1/activity`** — Headers: `x-platform-id`, `x-platform-secret`
+**`POST /api/v1/activity`** — Headers: M2M HMAC headers from §4.3 + `Idempotency-Key` (must equal or be derived from `session_id`)
 
 Request:
 ```json
 {
   "user_id": "usr_abc123",
+  "activity_code": "pc_repair_technician",
   "activity_name": "PC Repair Technician",
   "activity_hours": 3.5,
+  "evidence": {
+    "verified_against": ["work_time_card", "payslip"],
+    "verification_ref": "work-verification-001"
+  },
   "session_id": "sess_xyz789",
   "timestamp": "2026-04-18T20:00:00Z"
 }
@@ -227,10 +240,10 @@ Request:
 Response `200 OK`:
 ```json
 {
-  "status": "credited",
+  "status": "hours_registered",
   "activity_id": "act_987",
   "hours_registered": 3.5,
-  "message": "Hours logged in the user's ledger."
+  "message": "Verified work hours recorded; point calculation follows the v1 formula."
 }
 ```
 
@@ -238,26 +251,25 @@ Response `200 OK`:
 
 ### 6.2 Vote Casting (User → SVP)
 
-**`POST /api/v1/votes`** — Headers: `Authorization: Bearer <user_jwt>`
+**`POST /api/v1/votes`** — Headers: `Authorization: Bearer <user_jwt>` + `Idempotency-Key`
 
 Request:
 ```json
 {
   "activity_id": "act_987",
-  "scope": "global",
-  "require_confirmation": false
+  "scope": "global"
 }
 ```
 
-- `scope`: `global` | `local`
-- If `require_confirmation` is `true` (Phase 2 of anti-abuse), the body must include `criterion`:
+- `scope`: `global` (domain-level activity) | `local` (specific local brand/activity instance).
+- SVP—not the client—decides whether Phase 2 confirmation is required from the user's vote history and anti-abuse policy. The first response returns a confirmation challenge when needed; the follow-up includes its `confirmation_id` and a concise, meaningful `criterion` explaining the vote:
 
 ```json
 {
   "activity_id": "act_987",
   "scope": "global",
-  "require_confirmation": true,
-  "criterion": "Activity personally verified"
+  "confirmation_id": "confirm_123",
+  "criterion": "I verified this hairdresser's work in person"
 }
 ```
 
@@ -267,13 +279,13 @@ Response `201 Created`:
   "status": "vote_registered",
   "activity_id": "act_987",
   "points_generated_this_vote": 15.4,
-  "bonus_applied": 2.0
+  "participation_bonus_applied": 2.0
 }
 ```
 
 ### 6.3 Balance Query
 
-**`GET /api/v1/users/{user_id}/balance`** — Headers: `Authorization: Bearer <user_jwt>` or M2M credentials.
+**`GET /api/v1/users/{user_id}/balance`** — Headers: `Authorization: Bearer <user_jwt>` or M2M HMAC headers from §4.3.
 
 Response `200 OK`:
 ```json
@@ -282,6 +294,7 @@ Response `200 OK`:
   "total_points": 1540.75,
   "available_points": 1440.75,
   "frozen_points": 100.0,
+  "spent_points": 0.0,
   "breakdown": {
     "local_votes": 12,
     "global_votes": 8,
@@ -292,9 +305,10 @@ Response `200 OK`:
 }
 ```
 
-- `total_points`: permanent earned history (immutable).
-- `frozen_points`: points frozen in assets.
-- `available_points`: `total_points − frozen_points` (spendable).
+- `total_points`: permanent cumulative earned history (immutable; transfers and locks do not change it).
+- `frozen_points`: points locked as object base backing.
+- `spent_points`: points consumed by any explicitly authorized non-asset spend; the meaning of `lock_asset: false` must be confirmed before implementation.
+- `available_points`: current spendable balance, `total_points − frozen_points − spent_points + transfers_in − transfers_out`. Transfers remain inside SVP; lock/release/transfer events do not mint or destroy points.
 
 ### 6.4 Activity Catalog
 
@@ -306,7 +320,9 @@ Response `200 OK`:
   "activities": [
     {
       "activity_id": "act_987",
+      "activity_code": "pc_repair_technician",
       "name": "PC Repair Technician",
+      "domain": "technology",
       "category": "technology",
       "global_vote_count": 450,
       "similar_activities_count": 150
@@ -319,7 +335,7 @@ Response `200 OK`:
 
 ### 6.5 Spending / Freezing Points (Points → Object)
 
-**`POST /api/v1/users/{user_id}/spend`** — Headers: `Authorization: Bearer <user_jwt>` + `x-platform-id`
+**`POST /api/v1/users/{user_id}/spend`** — Headers: `Authorization: Bearer <user_jwt>` + `x-platform-id` + `Idempotency-Key`; the request must also carry the platform's §4.3 signature when submitted by a platform server
 
 Request:
 ```json
@@ -331,7 +347,7 @@ Request:
 }
 ```
 
-- `lock_asset: true` → **freezes** (does not destroy) the points and returns a `lock_id`.
+- `lock_asset: true` → **freezes** (does not destroy) the fixed base points required to create that object and returns a `lock_id` (e.g. 20 points for a specific base object).
 - `lock_asset: false` → simple spend (consumption with no associated asset).
 
 Response `200 OK`:
@@ -356,33 +372,36 @@ Response `400` — insufficient balance:
 
 ### 6.6 Asset Valuation (Appreciation / Depreciation)
 
-**`POST /api/v1/valuations`** — Headers: `x-platform-id`, `x-platform-secret`
+**`POST /api/v1/valuations`** — Headers: M2M HMAC headers from §4.3 + `Idempotency-Key`
 
 Request:
 ```json
 {
   "user_id": "usr_abc123",
   "reference_id": "inv_obj_998",
-  "value_delta": 50.0,
-  "reason": "Appreciation: Level 2 Evolution"
+  "lock_id": "lock_555",
+  "object_revision": 12,
+  "property_changes": [{"property": "level", "from": 1, "to": 2}],
+  "market_value_points": 50.0,
+  "reason": "Level 2 Evolution"
 }
 ```
 
-- `value_delta > 0` → credits **new** points to the user (appreciation), which are added to the permanent history.
-- `value_delta < 0` → subtracts available points from the appreciation, **without being able to exceed the frozen base points** of the associated `lock_id`.
+Vault is authoritative for the object's verified properties. Agent default, pending confirmation: Vault publishes the demand-based point-denominated market price. SVP validates the signed platform, object reference, owner, active base lock, and monotonic object revision, then records an immutable valuation event. Appreciation or depreciation does **not** mint, burn, unlock, or change the 1:1 base lock. An upgraded object's additional consideration is settled separately from its base lock.
 
 Response `200 OK`:
 ```json
 {
-  "status": "valued",
-  "points_credited": 50.0,
-  "user_new_balance": 1590.75
+  "status": "valuation_recorded",
+  "reference_id": "inv_obj_998",
+  "market_value_points": 50.0,
+  "points_balance_changed": false
 }
 ```
 
 ### 6.7 Point Release (Object → Available Points)
 
-**`POST /api/v1/users/{user_id}/release`** — Headers: `Authorization: Bearer <user_jwt>` + `x-platform-id`
+**`POST /api/v1/users/{user_id}/release`** — Headers: `Authorization: Bearer <user_jwt>` + `x-platform-id` + `Idempotency-Key`; the request must also carry the platform's §4.3 signature when submitted by a platform server
 
 Request:
 ```json
@@ -404,7 +423,40 @@ Response `200 OK`:
 
 The user recovers the base points in full. The object must be marked inactive in the Inventory and will no longer accept valuations for that `reference_id`.
 
-### 6.8 Common Error Codes
+### 6.8 Proposed Vault Object Transfer (Base-Lock Handoff)
+
+This additive route is the agent's proposed API contract to implement the user-confirmed lock handoff; it was not in the original v1 endpoint list and is pending review.
+
+**`POST /api/v1/objects/{object_id}/transfer`** — Headers: M2M HMAC headers from §4.3 + `Idempotency-Key` (same stable value as `transfer_id`)
+
+Request:
+```json
+{
+  "transfer_id": "vault-transfer-001",
+  "reference_id": "inv_obj_998",
+  "seller_user_id": "usr_seller",
+  "buyer_user_id": "usr_buyer",
+  "seller_lock_id": "lock_555",
+  "seller_consent_ref": "consent_seller_001",
+  "buyer_consent_ref": "consent_buyer_001"
+}
+```
+
+SVP verifies that the signed Vault platform owns the object reference, the active lock belongs to the seller, the buyer is eligible and has at least the locked base amount available, and Vault supplies validated seller and buyer consent references for the authorized transfer. In one database transaction, SVP releases the seller's original base lock and creates an equal-value base lock for the buyer, then records the ownership/lock handoff. If any step fails, none of the balances or ownership records change. In the example, the seller recovers 20 points and 20 points are locked from the buyer. The operation does not include upgrade compensation; that is a separate settlement, not part of the immutable base lock.
+
+Response `200 OK`:
+```json
+{
+  "status": "transferred",
+  "reference_id": "inv_obj_998",
+  "seller_points_released": 20.0,
+  "buyer_lock_id": "lock_556",
+  "buyer_points_locked": 20.0,
+  "transfer_id": "vault-transfer-001"
+}
+```
+
+### 6.9 Common Error Codes
 
 | Code | HTTP | Meaning |
 |--------|------|-------------|
@@ -413,21 +465,37 @@ The user recovers the base points in full. The object must be marked inactive in
 | `INSUFFICIENT_FUNDS` | 400 | Insufficient available balance |
 | `ACTIVITY_NOT_FOUND` | 404 | Nonexistent `activity_id` |
 | `LOCK_NOT_FOUND` | 404 | Nonexistent or already-released `lock_id` |
-| `DUPLICATE_SESSION` | 409 | `session_id` already processed (see idempotency) |
+| `DUPLICATE_SESSION` / `IDEMPOTENT_REPLAY` | Original success status | Previously processed request; return the original response without repeating the effect |
+| `IDEMPOTENCY_CONFLICT` | 409 | Same idempotency key reused with a different payload |
+| `REPLAY_DETECTED` | 401 | M2M nonce was already used or the timestamp is outside tolerance |
+| `OBJECT_TRANSFER_REJECTED` | 409 | Lock, owner, consent, or buyer funds do not match the transfer |
 | `RATE_LIMITED` | 429 | Rate limit exceeded |
-| `CONFIRMATION_REQUIRED` | 400 | Threshold exceeded: `criterion` is required |
+| `CONFIRMATION_REQUIRED` | 428 | SVP returned a challenge; submit `confirmation_id` and a meaningful `criterion` |
 
-### 6.9 Endpoint Summary
+### 6.10 Cross-Cutting Security, Idempotency, and Audit Requirements
+
+- **Idempotency (plain meaning):** if a client times out and retries a point-changing request, SVP must not apply it twice. Every mutation requires an `Idempotency-Key`, stored durably with the request hash and response. Scope it to the authenticated user or platform plus method/path. Same key + same payload returns the original result; same key + different payload returns `409 IDEMPOTENCY_CONFLICT`. For activity reports, enforce `(platform_id, session_id)` uniqueness as well. A database constraint/transaction—not Redis alone—prevents duplicate financial effects.
+- **M2M signatures:** use the §4.3 HMAC-SHA256 canonical request, ±300-second timestamp tolerance, and a cryptographically random nonce. Store `(platform_id, nonce)` under a database uniqueness constraint for at least 10 minutes; a repeated nonce is rejected. Retries use a new nonce but the same idempotency key. Keys are versioned, encrypted at rest with KMS/HSM-backed protection, rotated every 90 days with a 24-hour overlap, and revoked immediately if compromised.
+- **JWTs:** issue short-lived (10-minute) RS256 tokens with `iss`, `sub`, platform-specific `aud`, `exp`, `iat`, `jti`, and least-privilege scopes; publish verification keys through JWKS with `kid` and overlap during rotation. User routes must match `{user_id}` to `sub`. For M2M activity reports and balance reads, accept only an SVP identity linked to the reporting platform with active recorded user consent; never trust an arbitrary body/path `user_id` alone.
+- **Vote uniqueness and rationale:** enforce at most one vote per `(user_id, canonical_target_id, scope)` in durable storage. Permit one local-brand vote and one domain-level vote when they are distinct targets; never count one vote in both `local_votes` and `global_votes`. SVP decides whether confirmation is required; never trust a client boolean to bypass the threshold. Require a meaningful `criterion` for a confirmation challenge or when a vote is eligible for an economic bonus. Criteria are evidence for review, not an automatic bonus.
+- **Points ledger:** confirmed postings are append-only. Correct errors through compensating entries linked to the original. Object valuations are separate records and never issue or remove points.
+- **Rate limits:** use Redis for distributed throttling by platform, user, and IP. Keep database uniqueness, balance checks, and lock transitions as the correctness/security boundary.
+- **Callbacks:** v1 operations are synchronous and platforms poll the balance endpoint; do not push balance changes through callbacks. If asynchronous event callbacks are added later, deliver from a transactional outbox, sign them, assign immutable event IDs, retry safely, and require receiver deduplication.
+- **Signed ledger anchors:** publish an hourly signed checkpoint outside the transactional database to immutable storage in a separately controlled account. Include ledger sequence/high-water mark, chain/hash algorithm version, current chain head, prior anchor hash, signature algorithm/key ID, and UTC timestamp. Serialize the manifest as RFC 8785 canonical JSON and sign it with a non-exportable ECDSA P-256/SHA-256 key in KMS/HSM; rotate annually and on compromise, retaining old public keys. Store in versioned WORM/immutable storage under a separately controlled account, with no personal data in the checkpoint; retain checkpoints for the life of the ledger and seven years after ledger closure. Run a daily independent verifier and alert on missing or invalid checkpoints.
+- **Production gate:** do not expose partner writes until required JWT/M2M validation, HMAC replay protection, database idempotency, lock-transfer atomicity, and contract tests pass. Use NestJS and Redis as v1 specifies; migrate the current Express implementation before public partner onboarding.
+
+### 6.11 Endpoint Summary
 
 | Endpoint | Method | Authentication | Purpose |
 |---|---|---|---|
-| `/api/v1/activity` | POST | M2M | Report validated hours |
-| `/api/v1/votes` | POST | User JWT | Cast a vote (triggers points calculation) |
-| `/api/v1/users/{user_id}/balance` | GET | JWT or M2M | Balance + formula breakdown |
-| `/api/v1/activities` | GET | Public | Catalog and divisor per category |
-| `/api/v1/users/{user_id}/spend` | POST | JWT + M2M | Freeze/spend points (asset purchase) |
-| `/api/v1/valuations` | POST | M2M | Report asset value delta |
-| `/api/v1/users/{user_id}/release` | POST | JWT + M2M | Release frozen points (melting) |
+| `/api/v1/activity` | POST | M2M HMAC | Report validated hours |
+| `/api/v1/votes` | POST | User JWT | Cast a vote and calculate points |
+| `/api/v1/users/{user_id}/balance` | GET | JWT or M2M HMAC | Balance + formula breakdown |
+| `/api/v1/activities` | GET | Public | Catalog and similar-activity divisor |
+| `/api/v1/users/{user_id}/spend` | POST | User JWT + platform | Freeze/spend points (asset creation) |
+| `/api/v1/valuations` | POST | M2M HMAC | Report Vault object properties and market price; no point issuance |
+| `/api/v1/users/{user_id}/release` | POST | User JWT + platform | Release base points when object is destroyed |
+| `/api/v1/objects/{object_id}/transfer` | POST | Vault M2M HMAC | Proposed: atomically release seller base lock and lock same amount for buyer |
 
 ---
 
@@ -437,15 +505,16 @@ The Inventory (and any platform with appreciable assets, e.g. Ranking with chara
 
 ### 7.1 Golden Rule
 
-The SVP **does not know or evaluate** the internal logic of objects (static/dynamic, evolution, transformation). The platform is solely responsible for computing the object's value in points at each moment. The SVP only records the reported **value delta**.
+Vault is authoritative for object registration, legitimacy, and gameplay properties. Agent recommendation, pending confirmation: Vault should also publish the demand-based object market price. SVP is authoritative for user identity, available/frozen point balances, and the base lock. SVP validates Vault's signed reports and records property/price changes, but valuation never mints, burns, or reprices the immutable base lock.
 
 ### 7.2 Asset Lifecycle
 
 ```text
-Purchase:      available points → frozen (lock_id)            [POST /spend]
-Appreciation:  appreciation → NEW points to the history       [POST /valuations, delta > 0]
-Depreciation:  subtracts from appreciation (never from base)  [POST /valuations, delta < 0]
-Melting:       frozen → available (full base recovered)       [POST /release]
+Create base object: available points → fixed base amount frozen [POST /spend]
+Upgrade/downgrade:  Vault changes properties and market price  [POST /valuations; no SVP point balance change]
+Transfer object:    seller base lock released; same amount locked for buyer [POST /objects/{object_id}/transfer]
+Destroy object:     current owner's original base lock → available [POST /release]
+Upgrade payment:    separate from base lock; payment rail/settlement still to be specified
 ```
 
 ### 7.3 Use Case: Switching Games
@@ -455,7 +524,7 @@ The user plays game A with an object bought for 100 points. They abandon game A:
 1. Melt the object → `POST /release` → recover the full 100 base points.
 2. Buy an object for game B → `POST /spend` with a new `reference_id` → new `lock_id`.
 
-The accumulated appreciation of object A was already credited as new points at the time (or it is settled on melting, depending on the Inventory's mechanics).
+Gameplay appreciation changed object A's market value only; it did not create extra SVP points. Its fixed base lock is released in full when the object is destroyed.
 
 ---
 
@@ -463,14 +532,13 @@ The accumulated appreciation of object A was already credited as new points at t
 
 *This section goes beyond the API contract but guides the design of the Inventory and future games. Managing gameplay impact is the exclusive responsibility of the game/inventory; the SVP only records values.*
 
-**Problem:** revaluing an object can break a game's balance.
+**Problem:** gameplay changes and demand may change what another user must pay to acquire an object, without changing the object's fixed SVP base lock.
 
 **Suggested strategies:**
 
-1. **Weakening (Nerf):** if an object accumulates a lot of appreciation, the game may reduce its internal stats to preserve gameplay, justifying its higher acquisition cost.
-2. **Slot Sale:** the user may sell the slot/revalued object to another user within the platform in exchange for available points, transferring asset ownership (the `lock_id` changes owner).
-
-Whatever internal mechanic is chosen, the final result in points is communicated to the SVP via `/valuations` (or through `lock_id` transfer between users, if the SVP supports it in future versions).
+1. **Property changes:** Vault records upgrades/nerfs and the resulting market price through `/valuations`; SVP's point balances and original base lock do not change.
+2. **Object transfer:** Vault finalizes an authorized sale and calls `/api/v1/objects/{object_id}/transfer`; SVP atomically releases the seller's fixed base lock and locks the same base amount from the buyer. Do not mutate the existing lock's owner in place.
+3. **Upgrade consideration:** treat payment for owner-funded upgrades separately from the base-lock handoff. The v1 settlement rail (SVP points or cash), recipient, and pricing rule must be specified before implementing premiums.
 
 ---
 
@@ -488,19 +556,23 @@ Implement the mock first (same interface as the real client) so frontend develop
 
 - Deterministic data + simulated latency (200–800 ms).
 - Error scenarios (DLQ, rate-limit, insufficient balance).
-- Coverage of all 7 contract endpoints.
+- Coverage of all v1 endpoints plus the proposed Vault base-lock transfer route (8 total if approved).
 
 ### 9.3 Initial SQL Migrations
 
 | Table | Key contents |
 |---|---|
 | `users` | `user_id`, JWT subject, `created_at` |
-| `platforms` | `platform_id`, secret hash, type, status, webhook |
-| `activities` | `activity_id`, name, category |
-| `activity_reports` | `user_id`, `platform_id`, `activity_id`, hours, `session_id` (unique) |
-| `votes` | `user_id`, `activity_id`, `scope`, `criterion`, timestamp |
-| `points_ledger` | `transaction_id`, `user_id`, type (credit/freeze/release/valuation), amount, reference — **immutable** |
-| `asset_locks` | `lock_id`, `user_id`, `platform_id`, `reference_id`, amount, status (active/released) |
+| `platforms` | `platform_id`, encrypted HMAC key versions, type, status, optional callback |
+| `activities` | `activity_id`, stable activity code, domain/category, scope |
+| `activity_reports` | `user_id`, `platform_id`, `activity_id`, verified hours, evidence reference, `session_id` (unique per platform) |
+| `votes` | `user_id`, `canonical_target_id`, `scope`, `criterion`, timestamp; unique `(user_id, canonical_target_id, scope)` |
+| `user_platform_consents` | `user_id`, `platform_id`, scopes, granted/revoked timestamps, consent reference |
+| `points_ledger` | `transaction_id`, `user_id`, type (credit/freeze/release/transfer/internal_spend/compensation), amount, reference — **immutable** |
+| `valuation_events` | `reference_id`, revision, verified property change, market value, source platform, timestamp — no point posting |
+| `asset_locks` | `lock_id`, `user_id`, `platform_id`, `reference_id`, base amount, status (active/released/transferred) |
+| `object_transfers` | `transfer_id`, reference, seller/buyer, old/new lock IDs, consent refs; unique transfer ID |
+| `idempotency_records` | principal, route, key, request hash, response reference, creation time; unique scoped key |
 
 ### 9.4 Sprint Plan (6 × 15–20 days)
 
@@ -519,16 +591,16 @@ Implement the mock first (same interface as the real client) so frontend develop
 
 | # | Decision | Resolution |
 |---|----------|------------|
-| 1 | Points model | `(local_votes + global_votes) × (hours ÷ similar_activities) + bonus`. Votes are the main driver; there are no free daily points and no limited daily votes |
-| 2 | Vote limit | Unlimited; two-phase anti-abuse (click → confirmation with criterion) + Redis rate limit |
-| 3 | Backend | NestJS on Vercel (migrated from Express) |
-| 4 | Database | PostgreSQL on Neon (MongoDB discarded for the SVP; it was only for the Telegram chatbot) |
-| 5 | Identity | SVP as IdP; JWT for end users |
-| 6 | Platform M2M | `x-platform-id` + `x-platform-secret` |
-| 7 | Activity definition | Real human trade/hobby, grouped by category |
-| 8 | Immutability | Points from hours = permanent; purchase freezes, melting releases |
-| 9 | Asset economy | Freezing + appreciation (new points) + depreciation bounded by the lock |
-| 10 | Gameplay | Nerf / slot sale: responsibility of the game/inventory, communicated via `/valuations` |
+| 1 | Points model | `((global_votes + local_votes) / worldwide_similar_activities_count) × registered_user_activity_hours + svp_voting_bonus`; the clarified example yields 48 before bonus. The bonus is a participation incentive, not a vote-weight multiplier. |
+| 2 | Voting | Unlimited subject to abuse controls; two-phase confirmation with a reason/criterion and Redis throttling; durable per-user/activity/scope uniqueness is required. |
+| 3 | Backend | NestJS on Vercel, migrated from the current Express implementation before public platform onboarding. |
+| 4 | Database | PostgreSQL on Neon; authoritative balance, idempotency, lock, and ledger state. |
+| 5 | Identity | SVP as IdP; short-lived user JWTs with issuer/audience/scope validation. |
+| 6 | Platform M2M | `x-platform-id` plus versioned HMAC-SHA256 request signature; raw shared secret is never sent in headers. |
+| 7 | Activity definition | Formal work performed by a registered user, organized by domain and similar-activity code (e.g. hairdresser within hairdressing). |
+| 8 | Base lock | Each object has a fixed base-point lock; destroy returns the original amount. A sale releases the seller's lock and locks the same base amount from the buyer atomically. |
+| 9 | Object economy | Vault validates objects/properties and reports market value; appreciation/depreciation does not change SVP supply or base lock. Upgrade consideration is separate. |
+| 10 | Gameplay | Vault owns object/property/demand records; communicate property revisions and point-denominated market price via `/valuations`. |
 
 ---
 
@@ -536,9 +608,9 @@ Implement the mock first (same interface as the real client) so frontend develop
 
 ---
 
-## Developer-Agent Review Addendum — updated 2026-11-27
+## Developer-Agent Review Addendum — updated 2026-11-28
 
-This addendum records implementation findings, user-confirmed decisions, and remaining questions. The user has confirmed that v1 is the target integration contract, including its endpoint set; the current repository is not yet aligned and must be brought to that target. This addendum does not change the original v1 contract.
+This addendum records implementation findings and user-confirmed decisions. The user has confirmed that v1 is the target integration contract. Clarifications received on 2026-11-28 refine the formula denominator, hours evidence, Vault base-lock transfer, and the security defaults below; the current repository still needs to be brought into alignment.
 
 ### A. Verified differences from the current repository
 
@@ -547,8 +619,8 @@ This addendum records implementation findings, user-confirmed decisions, and rem
 | NestJS backend | The current backend uses Express route factories and `express()` application setup. | The framework migration described in v1 is not reflected in this codebase. |
 | Formula `((local_votes + global_votes) ÷ similar_activities) × hours + bonus` | External event ingestion currently calculates `activityHours × totalVotes` (or `score` for an achievement signal), then applies configured source rates and policy rules. The canonical `/api/svp/votes` endpoint grants points from `point_rules`. It does not implement the v1 divisor or `svp_voting_bonus`. | The user confirmed v1 is the target. Example: `((1200 + 1200) ÷ 150) × 3 = 48` points before any bonus. The current calculation must be migrated; this is not an open product decision. |
 | Unlimited votes and threshold-triggered `criterion` confirmation | The canonical vote endpoint enforces a configurable daily limit from `point_limits` (fallback 5) and a rate limiter. Its validated request does not implement the guide's two-phase `criterion` field. | Vote limits and anti-abuse behavior contradict the guide. |
-| `/api/v1/activity`, `/api/v1/votes`, balance, spend, valuation and release routes | The repository exposes different contracts, including `/api/events/results`, `/api/v1/events/results`, `/api/svp/votes`, `/api/v1/svp/votes`, `/api/points/*`, and `/api/inventory/*`. The guide's listed paths were not found as implemented routes. | A client built directly against v1 endpoints will not interoperate with the current API. |
-| SVP-issued user JWT and per-platform `x-platform-id` / `x-platform-secret` | User vote routes use the existing `requireAuth` middleware; external event routes rely on the optional shared webhook secret and identity links. The inspected event routes do not validate the guide's platform credential pair or a Bearer JWT. | Identity and M2M authentication contracts are not aligned. |
+| `/api/v1/activity`, `/api/v1/votes`, balance, spend, valuation, release and Vault transfer routes | The repository exposes different contracts, including `/api/events/results`, `/api/v1/events/results`, `/api/svp/votes`, `/api/v1/svp/votes`, `/api/points/*`, and `/api/inventory/*`. The guide's listed paths were not found as implemented routes. | A client built directly against v1 endpoints will not interoperate with the current API. |
+| SVP-issued user JWT and signed per-platform M2M requests (`x-platform-id`, key ID, timestamp, nonce, HMAC signature) | User vote routes use the existing `requireAuth` middleware; external event routes rely on the optional shared webhook secret and identity links. The inspected event routes do not validate the target HMAC headers or a Bearer JWT. | Identity and M2M authentication contracts are not aligned. |
 | Spending freezes points in an `asset_lock`; melting releases the frozen base | Current inventory routes use a points wallet and ledger with inventory purchase/lifecycle operations; the guide's `spend` / `release` lock contract and `asset_locks` model were not found. | The permanent-earned / available / frozen accounting model is not implemented as described in v1. |
 | Redis-backed distributed rate limiting | The canonical vote route currently attaches `votesRateLimit`; the guide's Redis-based `distributedRateLimit.ts` requirement is not evidence of an active Redis implementation. | Confirm the production rate-limit backend before claiming distributed enforcement. |
 
@@ -556,13 +628,13 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 
 ### B. Security finding for external events
 
-`POST /api/events/validate` and `POST /api/events/results` only compare `x-webhook-secret` when `WEBHOOK_SHARED_SECRET` is configured. If the secret is absent, those routes currently continue without it. They do not verify `x-platform-id` / `x-platform-secret`, Bearer JWT, or HMAC timestamp/signature. HMAC handling on `POST /api/webhooks/points/credit` is a separate route and does not secure event ingestion. Do not expose event ingestion publicly on the assumption that v1's authentication headers are enforced.
+`POST /api/events/validate` and `POST /api/events/results` only compare `x-webhook-secret` when `WEBHOOK_SHARED_SECRET` is configured. If the secret is absent, those routes currently continue without it. They do not verify the target `x-platform-id` / key-id / timestamp / nonce / HMAC signature, or Bearer JWT. HMAC handling on `POST /api/webhooks/points/credit` is a separate route and does not secure event ingestion. Do not expose event ingestion publicly on the assumption that v1's authentication headers are enforced.
 
 ### C. Contributions and recommendations recorded
 
 1. Treat the points ledger as append-only: never edit or delete a confirmed posting. Correct mistakes with compensating entries linked to the original, preserving the audit trail.
 2. Keep operational records (such as profile, catalog, and identity-link data) mutable only where the workflow needs it, and record actor, timestamp, reason, and before/after values. The current identity-link upsert can reassign an existing `sourceApp + externalUserId` to another `svpUserId`; decide whether this requires versioning and explicit approval/audit.
-3. A hash chain detects many alterations but cannot alone stop a privileged operator from rewriting the whole chain. Recommended, not implemented: periodically anchor signed ledger-close hashes outside the transactional database, with independent retention, hash/version metadata, timestamp, and a verification procedure.
+3. A hash chain detects many alterations but cannot alone stop a privileged operator from rewriting the whole chain. The adopted target control is an hourly signed ledger checkpoint outside the transactional database, independently retained with hash/version metadata, timestamp, prior-anchor reference, and a daily verification procedure; this is not implemented in the current code.
 4. Interpret gold/Bitcoin as inspiration for scarcity, predictable rules, and verifiability—not as proof that SVP points are money, a marketable asset, or redeemable for external value.
 5. Require production event authentication, HMAC over the original request body and timestamp, replay protection, and contract tests before publishing the M2M integration contract.
 
@@ -574,44 +646,48 @@ The code supports PostgreSQL and an Express backend, so the high-level database 
 - Vault is a linked inventory/trading platform. SVP remains the source of truth for points. Points converted to Vault objects remain in SVP but are locked and unavailable for SVP spending/transfers until converted back.
 - Object properties gained/lost through gameplay and market demand can change the object's Vault market price, denominated in points. This is object valuation, not permission to mint or alter SVP points outside the defined conversion/settlement rules.
 
-### E. Decision checklist
+### E. Clarifications and implementation checklist — 2026-11-28
 
-#### Confirmed
+#### Confirmed by the user
 
-- [x] Use the v1 endpoint set as the target contract; implement its contracts and accepted contributions.
-- [x] Use the clarified votes/divisor/hours formula above; the supplied example yields 48 points before bonus.
-- [x] Keep global and local voting scopes and distinguish the rated global activity, local brand, and similar-activity category.
-- [x] Keep points in SVP. Vault owns object/gameplay/market behavior; SVP owns point balances and locking.
-- [x] Lock converted points against an object; they cannot be spent or transferred inside SVP while locked; conversion back releases them.
-- [x] Model appreciation/depreciation as changes to Vault objects and their point-denominated market price, not automatic changes to SVP's point supply.
-- [x] Integrate the documented contributions into implementation, not docs alone: append-only ledger corrections via compensating entries; durable idempotency on mutations; authenticated, replay-protected M2M requests; and periodic signed ledger-hash anchors stored independently of the transactional database.
+- [x] The formula is `((global_votes + local_votes) / worldwide_similar_activities_count) × registered_user_activity_hours + svp_voting_bonus`; the worked example yields 48 before bonus.
+- [x] An activity is formal work performed by a worker within a domain. Similar activities are the specific jobs/tasks within that domain (e.g. hairdresser in hairdressing); global activity and local brand are different scopes.
+- [x] Reported work hours belong to a registered SVP user and are evidenced by their work time-card and payslip.
+- [x] `svp_voting_bonus` is an additional incentive for participation on SVP or linked platforms; it is not a multiplier on votes.
+- [x] A given object has a fixed base creation lock. Example: creating a base object locks 20 points; destroying it releases those same 20.
+- [x] On sale/transfer, the seller's original base lock is released and the same base amount is locked from the buyer. This base-lock handoff is separate from payment for upgrades.
+- [x] Upgrade/property compensation is separate from the immutable base lock and belongs to the owner of those upgrades; whether upgrade rights transfer with the object is still open.
+- [x] Vault registers objects and verifies their legitimacy. SVP remains the source of truth for points and lock balances.
+- [x] Gameplay changes and demand affect the object's market value; they do not change SVP point supply or the fixed base lock by themselves.
+- [x] v1 remains the target API; contributions to API contracts must be implemented. The base-lock handoff behavior is confirmed, but the specific transfer endpoint below is an agent-proposed addition pending review; the current backend has not been migrated.
 
-#### Still needs an answer before the affected feature is implemented
+#### Agent security defaults adopted in the target contract
 
-**Formula and voting**
+- [x] **Idempotency:** a timeout retry must not apply the same point change twice. A repeated key with the same request returns the original response; the same key with different data returns `409`. Keys are persisted and scoped by authenticated principal + method/path; `(platform_id, session_id)` is unique for activity reports.
+- [x] **M2M security:** versioned HMAC-SHA256, five-minute timestamp tolerance, unique random nonce stored durably for replay protection, encrypted keys, 90-day rotation with 24-hour overlap, and immediate revocation on compromise. The raw signing secret is never sent in request headers.
+- [x] **JWT security:** 10-minute RS256 access tokens, platform-specific audience, least-privilege scopes, JWKS key rotation, and strict `path user_id == token sub` validation. M2M writes require a linked SVP identity and recorded user consent.
+- [x] **Ledger/audit:** append-only postings with compensating corrections, no point issuance through valuation events, hourly signed checkpoints in independently controlled immutable storage, and a daily verifier.
+- [x] **Callbacks/rate limits:** v1 is synchronous and balance is pulled, not pushed. Redis is for distributed throttling only; database constraints and transactions enforce uniqueness and balances. Migrate to the guide's NestJS/Redis target before public partner onboarding.
 
-- [ ] Define `worldwide_similar_activities_count` precisely: count of active registered people, activity records, or another unit? Confirm that hairdressers are the denominator for the salon example; define category ownership, eligibility, zero handling, minimum, and the as-of timestamp/snapshot.
-- [ ] Confirm whether one user may cast both a local and global vote on the same subject, whether local votes also feed global totals, and the deduplication rule for each scope.
-- [ ] Define how registered-user hours are validated, capped per report/period, corrected, and attributed to an activity/category.
-- [ ] Define `svp_voting_bonus`: eligibility, calculation, caps, and whether it is awarded per vote, period, or activity.
-- [ ] Set rounding/precision and persist the formula version plus input snapshot with every ledger posting so past credits are reproducible.
-- [ ] Confirm the anti-abuse policy that coexists with v1's unlimited votes and its confirmation threshold: threshold value, what counts as a criterion, and what evidence makes a vote eligible. Rate limits alone do not stop Sybil or duplicate voting.
+#### Still needs a business or product decision
 
-**Vault conversion and trading**
+**Formula, voting, and work evidence**
 
-- [ ] Define the immutable 1:1 base precisely: what is the unit (one object, one property unit, or one point), and does the buyer lock the base amount or the full purchase price?
-- [ ] On object-to-points conversion, does SVP release the original locked quantity or the current Vault market price? If the market price has fallen, can the holder still redeem the original lock?
-- [ ] When an upgraded/high-demand object costs more points, specify where the premium goes and whether it is locked, transferred to the seller, or otherwise settled. Define atomic buyer payment, seller proceeds, object ownership transfer, and lock ownership.
-- [ ] Define the accounting when an object's market price differs from its immutable 1:1 base, so trading or redemption cannot silently create, destroy, or double-lock SVP points. The confirmed model is that revaluation changes the Vault object price, not the SVP point supply.
-- [ ] Specify who is authoritative for gameplay properties, demand, market price, and valuation reports (Vault, SVP policy, or another trusted service); define stale/out-of-order update handling and post-melt valuation rejection.
+- [ ] Confirm the denominator unit. Agent default: count distinct, active, registered SVP worker profiles mapped to the same canonical `similar_activity_code` globally—not votes or raw work reports. Snapshot the count, taxonomy version, and calculation time in the points ledger; define the active-status rule and zero/minimum behavior.
+- [ ] Confirm vote scope behavior. Agent default: one vote per `(user_id, canonical_target_id, scope)`; a person may vote on both the global domain activity and a distinct local brand. A local vote is counted only in `local_votes`, a global vote only in `global_votes`; do not double-count one event. Confirm how to handle the same logical target at both scopes, and set the confirmation threshold `N` plus moderation/evidence process.
+- [ ] Define the verification workflow for matching the user's time-card and payslip, handling discrepancies/corrections, maximum report periods, and evidence retention. Default: store verified hours and an audit reference; keep raw documents private, encrypted, access-limited, and only as long as required.
+- [ ] Set exact bonus triggers, award amount, period/cap, and anti-Sybil conditions for eligible participation actions on SVP or linked platforms.
+- [ ] Set point precision/rounding and formula-version rules. Agent default: preserve full calculation inputs and use a fixed ledger precision; round only for display.
 
-**API, identity, and operations**
+**SVP balance semantics**
 
-- [ ] Define durable idempotency for every mutating v1 endpoint: key scope, replay response, and conflict behavior when the same key is reused with a different payload. `session_id` alone is underspecified for multi-platform use.
-- [ ] Specify the contributed HMAC-SHA256 contract for M2M writes: canonical signed method/path/timestamp/raw-body (and idempotency key), timestamp tolerance, key storage/rotation, and durable replay handling. Keep `x-platform-id` as the key identifier; never transmit a platform secret as a substitute for signature verification. The current event routes allow requests through when their optional shared secret is unset.
-- [ ] Define user consent and authorization boundaries for platform-reported hours, point spending, object release, and user-ID/path matching; specify JWT issuer/audience, key discovery, expiry/revocation, and platform scopes.
-- [ ] Resolve the callback URL in platform onboarding against the pull-based rule that SVP does not push points. If callbacks remain, define event types, signatures, retries, and delivery guarantees.
-- [ ] Confirm the required deployment timing for the guide's NestJS and Redis architecture; the present backend is Express, and the current vote limiter is not evidence of a production Redis-backed distributed limiter.
-- [ ] Set hash-anchor cadence, signing-key custody/rotation, independent storage, retention, and verification procedure for the recommended periodic signed ledger hashes. This is audit hardening, distinct from point accounting correctness.
+- [ ] Define `lock_asset: false`: what internal SVP action consumes/transfers these points, and how is it represented in the ledger? The user's rule is that points stay within SVP; do not implement a burn or external transfer without an explicit policy.
 
-Until these answers are recorded, implementation can proceed on clearly defined API scaffolding and tests, but must not invent Vault redemption, premium settlement, denominator, bonus, or issuance semantics. Keep the original v1 text intact; this dated addendum records the confirmed direction and open decisions.
+**Vault trading and conversion**
+
+- [ ] Clarify whether “users might purchase points to acquire” means fiat purchases of SVP points. If yes, define pricing, payment provider, settlement/chargeback/refund rules, compliance, and whether purchased points count as earned history or a separate balance category before implementation; do not credit points on an unconfirmed payment.
+- [ ] Choose the upgrade-consideration rail for v1: SVP-point transfer or cash. Agent recommendation: start with SVP points only; keep cash out of v1. Confirm the pricing rule and recipient for upgrade compensation, and whether those upgrade rights follow the object or remain with the prior owner; keep this settlement separate from the fixed base-lock handoff.
+- [ ] Review the agent-proposed `POST /api/v1/objects/{object_id}/transfer` contract and confirm the consent fields and Vault's responsibility for authenticating both parties. SVP checks owner, active lock, buyer balance, and atomically releases/re-locks the same base amount; `transfer_id` is unique.
+- [ ] Confirm Vault as the authoritative source for demand-based market price and define revision ordering/stale-update handling. Vault's object legitimacy/property authority is confirmed; its price-setting authority is the agent default.
+
+These are the remaining business decisions. The security protocol, idempotency behavior, anchor cadence, callback posture, and deployment gate above are agent-selected defaults and do not need additional security-design input unless the user wants to change them.
