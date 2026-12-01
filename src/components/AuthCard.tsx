@@ -150,7 +150,9 @@ export default function AuthCard({
         ? 'Vincula tu cuenta existente'
         : 'Completa tu perfil';
   const description = mode === 'sign-in'
-    ? 'Inicia sesión con Supabase o continúa con tu cuenta anterior de Firebase.'
+    ? legacyConfigured
+      ? 'Inicia sesión con Supabase o continúa con tu cuenta anterior de Firebase.'
+      : 'Inicia sesión con tu cuenta de Supabase. El acceso a cuentas anteriores de Firebase estará disponible cuando se configure su proyecto.'
     : mode === 'migrate'
       ? 'Crea una contraseña de Supabase. Después de verificar el correo, confirma la vinculación con tu cuenta de Firebase.'
       : 'Tus datos conectan tu perfil con el trabajo y los puntos que generes.';
