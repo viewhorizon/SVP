@@ -5,7 +5,11 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { verifyFirebaseToken, type AuthenticatedRequest } from './middleware/requireAuth';
+import {
+  authProviderFromHeader,
+  verifyAuthToken,
+  type AuthenticatedRequest,
+} from './middleware/requireAuth';
 
 @Injectable()
 export class FirebaseAuthGuard implements CanActivate {
@@ -19,11 +23,13 @@ export class FirebaseAuthGuard implements CanActivate {
     }
 
     try {
-      const identity = await verifyFirebaseToken(header.slice(7).trim());
+      const provider = authProviderFromHeader(request.headers['x-auth-provider']);
+      const identity = await verifyAuthToken(header.slice(7).trim(), provider);
       if (!identity.emailVerified) {
         throw new ForbiddenException('Verifica tu correo antes de continuar');
       }
-      request.firebaseUser = identity;
+      request.authIdentity = identity;
+      if (identity.provider === 'firebase') request.firebaseUser = identity;
       return true;
     } catch (error) {
       if (error instanceof ForbiddenException) throw error;

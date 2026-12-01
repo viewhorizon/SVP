@@ -1,6 +1,9 @@
 import type { NextFunction, Request, Response } from 'express';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+
+export type AuthProvider = 'firebase' | 'supabase';
 
 export type AuthUser = {
   uid: string;
@@ -11,14 +14,26 @@ export type AuthUser = {
 };
 
 export type FirebaseIdentity = {
+  provider: 'firebase';
   uid: string;
   email?: string;
   emailVerified: boolean;
   admin: boolean;
 };
 
+export type SupabaseIdentity = {
+  provider: 'supabase';
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+  admin: false;
+};
+
+export type AuthIdentity = FirebaseIdentity | SupabaseIdentity;
+
 export type AuthenticatedRequest = Request & {
   user?: AuthUser;
+  authIdentity?: AuthIdentity;
   firebaseUser?: FirebaseIdentity;
 };
 
@@ -92,11 +107,52 @@ export function getFirebaseAdminAuth() {
 export async function verifyFirebaseToken(token: string): Promise<FirebaseIdentity> {
   const decoded: DecodedIdToken = await getFirebaseAdminAuth().verifyIdToken(token, true);
   return {
+    provider: 'firebase',
     uid: decoded.uid,
     email: decoded.email,
     emailVerified: decoded.email_verified === true,
     admin: (decoded as DecodedIdToken & { admin?: unknown }).admin === true,
   };
+}
+
+let supabaseAuthClient: SupabaseClient | null = null;
+
+function getSupabaseAuthClient() {
+  if (supabaseAuthClient) return supabaseAuthClient;
+
+  const url = process.env.SUPABASE_URL;
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
+  if (!url || !publishableKey) throw new Error('Supabase Auth server configuration is missing');
+
+  supabaseAuthClient = createClient(url, publishableKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  return supabaseAuthClient;
+}
+
+export async function verifySupabaseToken(token: string): Promise<SupabaseIdentity> {
+  const { data, error } = await getSupabaseAuthClient().auth.getUser(token);
+  const user = data.user;
+  if (error || !user || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id)) {
+    throw new Error('Invalid Supabase identity');
+  }
+
+  return {
+    provider: 'supabase',
+    uid: user.id,
+    email: user.email,
+    emailVerified: Boolean(user.email_confirmed_at || user.confirmed_at),
+    admin: false,
+  };
+}
+
+export function authProviderFromHeader(value: string | string[] | undefined): AuthProvider {
+  const header = Array.isArray(value) ? value[0] : value;
+  return header?.trim().toLowerCase() === 'supabase' ? 'supabase' : 'firebase';
+}
+
+export function verifyAuthToken(token: string, provider: AuthProvider): Promise<AuthIdentity> {
+  return provider === 'supabase' ? verifySupabaseToken(token) : verifyFirebaseToken(token);
 }
 
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -119,7 +175,8 @@ export async function requireAuth(req: AuthenticatedRequest, res: Response, next
   }
 
   try {
-    const verified = await verifyFirebaseToken(token);
+    const provider = authProviderFromHeader(req.headers['x-auth-provider']);
+    const verified = await verifyAuthToken(token, provider);
     if (!verified.emailVerified) {
       return res.status(403).json({ error: 'Verifica tu correo antes de continuar' });
     }

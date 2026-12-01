@@ -66,6 +66,7 @@ export function useSpv() {
   >([]);
 
   useEffect(() => {
+    if (!import.meta.env.DEV) return;
     try {
       if (!localStorage.getItem("auth.token")) {
         localStorage.setItem("auth.token", `dev:${DEMO_USER_ID}`);

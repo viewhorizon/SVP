@@ -24,6 +24,7 @@
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",
+    "@supabase/supabase-js": "^2.120.0",
     "@types/supertest": "^7.2.0",
     "clsx": "2.1.1",
     "drizzle-orm": "^0.45.4",

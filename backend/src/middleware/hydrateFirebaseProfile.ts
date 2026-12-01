@@ -1,6 +1,10 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { Pool } from 'pg';
-import { verifyFirebaseToken, type AuthenticatedRequest } from './requireAuth';
+import {
+  authProviderFromHeader,
+  verifyAuthToken,
+  type AuthenticatedRequest,
+} from './requireAuth';
 
 export function hydrateFirebaseProfile(pool: Pool) {
   return async (req: Request, _res: Response, next: NextFunction) => {
@@ -10,9 +14,10 @@ export function hydrateFirebaseProfile(pool: Pool) {
     const token = authHeader.slice(7).trim();
     if (process.env.NODE_ENV !== 'production' && token.startsWith('dev:')) return next();
 
+    const provider = authProviderFromHeader(req.headers['x-auth-provider']);
     let identity;
     try {
-      identity = await verifyFirebaseToken(token);
+      identity = await verifyAuthToken(token, provider);
     } catch {
       return next();
     }
@@ -20,19 +25,22 @@ export function hydrateFirebaseProfile(pool: Pool) {
     if (!identity.emailVerified) return next();
 
     try {
-      const result = await pool.query<{ id: string }>(
-        'SELECT id::text AS id FROM public.spv_users WHERE firebase_uid = $1 LIMIT 1',
+      const identityColumn = provider === 'supabase' ? 'supabase_uid' : 'firebase_uid';
+      const result = await pool.query<{ id: string; is_admin: boolean }>(
+        `SELECT id::text AS id, is_admin FROM public.spv_users WHERE ${identityColumn} = $1 LIMIT 1`,
         [identity.uid],
       );
       const profile = result.rows[0];
 
       if (profile) {
-        (req as AuthenticatedRequest).user = {
+        const request = req as AuthenticatedRequest;
+        request.authIdentity = identity;
+        request.user = {
           uid: profile.id,
-          firebaseUid: identity.uid,
+          firebaseUid: identity.provider === 'firebase' ? identity.uid : undefined,
           email: identity.email,
           emailVerified: identity.emailVerified,
-          admin: identity.admin,
+          admin: profile.is_admin === true || (identity.provider === 'firebase' && identity.admin),
         };
       }
 

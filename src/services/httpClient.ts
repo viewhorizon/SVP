@@ -1,3 +1,5 @@
+import { getAuthCredential } from './authCredentials';
+
 export interface HttpError extends Error {
   status?: number;
   payload?: unknown;
@@ -5,14 +7,6 @@ export interface HttpError extends Error {
 }
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").trim();
-
-const readAuthToken = (): string | null => {
-  try {
-    return localStorage.getItem("auth.token");
-  } catch {
-    return null;
-  }
-};
 
 type RequestTelemetryDetail = {
   requestId: string;
@@ -32,11 +26,12 @@ const publishRequestTelemetry = (detail: RequestTelemetryDetail) => {
 };
 
 export async function requestJSON<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = readAuthToken();
+  const credential = await getAuthCredential();
   const headers = new Headers(options.headers ?? {});
 
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  if (credential && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${credential.token}`);
+  if (credential && !headers.has("X-Auth-Provider")) headers.set("X-Auth-Provider", credential.provider);
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
