@@ -1,5 +1,6 @@
 import { ClipboardList, Vote } from "lucide-react";
 import { useEffect, useState } from "react";
+import AuthGate from "./components/AuthGate";
 import KanbanBoard from "./KanbanBoard";
 import SPVSystem from "./SPVSystem";
 
@@ -27,7 +28,8 @@ export default function App() {
   }, [view]);
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <AuthGate>
+      <div className="min-h-screen bg-slate-50">
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
           <div>
@@ -63,7 +65,8 @@ export default function App() {
         </div>
       </header>
 
-      {view === "spv" ? <SPVSystem /> : <KanbanBoard />}
-    </div>
+        {view === "spv" ? <SPVSystem /> : <KanbanBoard />}
+      </div>
+    </AuthGate>
   );
 }

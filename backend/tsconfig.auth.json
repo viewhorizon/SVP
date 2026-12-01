@@ -1,0 +1,25 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "noEmit": true,
+    "types": ["node"],
+    "noUnusedLocals": true,
+    "noUnusedParameters": true
+  },
+  "include": [
+    "src/app.module.ts",
+    "src/auth.controller.ts",
+    "src/auth.schema.ts",
+    "src/auth.service.ts",
+    "src/database.module.ts",
+    "src/db/pool.ts",
+    "src/firebase-auth.guard.ts",
+    "src/health.controller.ts",
+    "src/middleware/hydrateFirebaseProfile.ts",
+    "src/middleware/requireAuth.ts"
+  ]
+}

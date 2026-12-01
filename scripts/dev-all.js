@@ -6,7 +6,7 @@ const children = [
   spawn(apiCommand, [
     "--env-file-if-exists=/vercel/share/.env.project",
     "node_modules/tsx/dist/cli.mjs",
-    "backend/src/app.ts",
+    "backend/src/main.ts",
   ], { stdio: "inherit", env: process.env }),
   spawn(npmCommand, ["run", "dev:frontend"], { stdio: "inherit", env: process.env }),
 ];
