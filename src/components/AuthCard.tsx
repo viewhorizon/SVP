@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, KeyRound, ShieldCheck, UserRound } from 'lucide-react';
 
-export type AuthMode = 'sign-in' | 'sign-up' | 'profile' | 'migrate';
+export type AuthMode = 'sign-in' | 'sign-up' | 'profile';
 
 export type ProfileFormValues = {
   username: string;
@@ -17,19 +17,17 @@ type AuthCardProps = {
   mode: AuthMode;
   email?: string | null;
   configured: boolean;
-  legacyConfigured?: boolean;
+  firebaseConfigured?: boolean;
   busy?: boolean;
   error?: string | null;
   initialProfile?: Partial<ProfileFormValues> | null;
   onModeChange: (mode: AuthMode) => void;
   onSignIn: (email: string, password: string) => Promise<void>;
-  onLegacySignIn?: (email: string, password: string) => Promise<void>;
+  onFirebaseSignIn?: (email: string, password: string) => Promise<void>;
   onSignUp: (email: string, password: string, profile: ProfileFormValues) => Promise<void>;
   onCompleteProfile: (profile: ProfileFormValues) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
-  onLegacyResetPassword?: (email: string) => Promise<void>;
-  onMigrate?: (email: string, password: string) => Promise<void>;
-  onMigrateExisting?: (email: string, password: string) => Promise<void>;
+  onFirebaseResetPassword?: (email: string) => Promise<void>;
 };
 
 const defaultProfile: ProfileFormValues = {
@@ -42,23 +40,23 @@ const defaultProfile: ProfileFormValues = {
   termsAccepted: true,
 };
 
+const inputClassName = 'min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100';
+
 export default function AuthCard({
   mode,
   email: emailProp,
   configured,
-  legacyConfigured = false,
+  firebaseConfigured = false,
   busy = false,
   error,
   initialProfile,
   onModeChange,
   onSignIn,
-  onLegacySignIn,
+  onFirebaseSignIn,
   onSignUp,
   onCompleteProfile,
   onResetPassword,
-  onLegacyResetPassword,
-  onMigrate,
-  onMigrateExisting,
+  onFirebaseResetPassword,
 }: AuthCardProps) {
   const [email, setEmail] = useState(emailProp ?? '');
   const [password, setPassword] = useState('');
@@ -86,7 +84,7 @@ export default function AuthCard({
   };
 
   const isProfileMode = mode === 'sign-up' || mode === 'profile';
-  const profileEnabled = configured || legacyConfigured;
+  const profileEnabled = configured;
   const formEnabled = isProfileMode ? profileEnabled : configured;
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -104,21 +102,7 @@ export default function AuthCard({
         return;
       }
 
-      if (mode === 'migrate') {
-        if (password.length < 8) {
-          setLocalError('La contraseña debe tener al menos 8 caracteres.');
-          return;
-        }
-        if (password !== confirmPassword) {
-          setLocalError('Las contraseñas no coinciden.');
-          return;
-        }
-        if (!onMigrate) throw new Error('La migración no está disponible.');
-        await onMigrate(email.trim(), password);
-        return;
-      }
-
-      if (!termsAccepted) {
+      if (!termsAccepted && mode === 'sign-up') {
         setLocalError('Debes confirmar la aceptación de los términos para continuar.');
         return;
       }
@@ -136,6 +120,10 @@ export default function AuthCard({
         return;
       }
 
+      if (!termsAccepted) {
+        setLocalError('Debes confirmar la aceptación de los términos para continuar.');
+        return;
+      }
       await onCompleteProfile(profile);
     } catch (caught) {
       setLocalError(caught instanceof Error ? caught.message : 'No se pudo completar la solicitud.');
@@ -146,16 +134,12 @@ export default function AuthCard({
     ? 'Qué bueno verte de nuevo'
     : mode === 'sign-up'
       ? 'Crea tu cuenta'
-      : mode === 'migrate'
-        ? 'Vincula tu cuenta existente'
-        : 'Completa tu perfil';
+      : 'Completa tu perfil';
   const description = mode === 'sign-in'
-    ? legacyConfigured
-      ? 'Inicia sesión con Supabase o continúa con tu cuenta anterior de Firebase.'
-      : 'Inicia sesión con tu cuenta de Supabase. El acceso a cuentas anteriores de Firebase estará disponible cuando se configure su proyecto.'
-    : mode === 'migrate'
-      ? 'Crea una contraseña de Supabase. Después de verificar el correo, confirma la vinculación con tu cuenta de Firebase.'
-      : 'Tus datos conectan tu perfil con el trabajo y los puntos que generes.';
+    ? firebaseConfigured
+      ? 'Inicia sesión con Supabase o con tu cuenta de Firebase.'
+      : 'Inicia sesión con tu cuenta de Supabase.'
+    : 'Tus datos conectan tu perfil con el trabajo y los puntos que generes.';
 
   return (
     <section className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/10">
@@ -183,10 +167,10 @@ export default function AuthCard({
               type="email"
               autoComplete="email"
               required
-              disabled={busy || mode === 'profile' || mode === 'migrate'}
+              disabled={busy || mode === 'profile'}
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+              className={inputClassName}
             />
           </label>
 
@@ -202,12 +186,12 @@ export default function AuthCard({
                 disabled={busy || !formEnabled}
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                className={inputClassName}
               />
             </label>
           )}
 
-          {(mode === 'sign-up' || mode === 'migrate') && (
+          {mode === 'sign-up' && (
             <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700 sm:col-span-2" htmlFor="auth-confirm-password">
               Confirma tu contraseña
               <input
@@ -219,7 +203,7 @@ export default function AuthCard({
                 disabled={busy || !formEnabled}
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
-                className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                className={inputClassName}
               />
             </label>
           )}
@@ -238,7 +222,7 @@ export default function AuthCard({
                   disabled={busy || !formEnabled}
                   value={profile.fullName}
                   onChange={(event) => updateProfile('fullName', event.target.value)}
-                  className="min-h-11 rounded-xl border border-slate-300 px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClassName}
                 />
               </label>
               <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700" htmlFor="profile-username">
@@ -254,7 +238,7 @@ export default function AuthCard({
                   disabled={busy || !formEnabled}
                   value={profile.username}
                   onChange={(event) => updateProfile('username', event.target.value.toLowerCase())}
-                  className="min-h-11 rounded-xl border border-slate-300 px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClassName}
                 />
               </label>
               <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700 sm:col-span-2" htmlFor="profile-business">
@@ -269,7 +253,7 @@ export default function AuthCard({
                   disabled={busy || !formEnabled}
                   value={profile.businessName}
                   onChange={(event) => updateProfile('businessName', event.target.value)}
-                  className="min-h-11 rounded-xl border border-slate-300 px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClassName}
                 />
               </label>
               <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700" htmlFor="profile-origin-type">
@@ -280,7 +264,7 @@ export default function AuthCard({
                   disabled={busy || !formEnabled}
                   value={profile.originType}
                   onChange={(event) => updateProfile('originType', event.target.value as ProfileFormValues['originType'])}
-                  className="min-h-11 rounded-xl border border-slate-300 bg-white px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClassName}
                 >
                   <option value="domain">Dominio</option>
                   <option value="location">Ubicación</option>
@@ -298,7 +282,7 @@ export default function AuthCard({
                   disabled={busy || !formEnabled}
                   value={profile.originValue}
                   onChange={(event) => updateProfile('originValue', event.target.value)}
-                  className="min-h-11 rounded-xl border border-slate-300 px-3.5 font-normal text-slate-950 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                  className={inputClassName}
                 />
               </label>
               <label className="flex flex-col gap-2 text-sm font-semibold text-slate-700 sm:col-span-2" htmlFor="profile-work">
@@ -345,7 +329,7 @@ export default function AuthCard({
           disabled={busy || !formEnabled}
           className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-bold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {busy ? 'Procesando…' : mode === 'sign-in' ? 'Iniciar sesión' : mode === 'sign-up' ? 'Crear cuenta' : mode === 'migrate' ? 'Crear contraseña de Supabase' : 'Guardar perfil'}
+          {busy ? 'Procesando…' : mode === 'sign-in' ? 'Iniciar sesión' : mode === 'sign-up' ? 'Crear cuenta' : 'Guardar perfil'}
           {!busy && <ArrowRight aria-hidden="true" size={17} />}
         </button>
 
@@ -359,20 +343,20 @@ export default function AuthCard({
                 Restablecer contraseña de Supabase
               </button>
             </div>
-            {legacyConfigured && onLegacySignIn && (
+            {firebaseConfigured && onFirebaseSignIn && (
               <button
                 type="button"
-                onClick={() => { setLocalError(null); onLegacySignIn(email.trim(), password).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo iniciar sesión.')); }}
+                onClick={() => { setLocalError(null); onFirebaseSignIn(email.trim(), password).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo iniciar sesión.')); }}
                 disabled={busy || !email.trim() || !password}
                 className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
-                Continuar con Firebase (cuentas existentes)
+                Iniciar sesión con Firebase
               </button>
             )}
-            {legacyConfigured && onLegacyResetPassword && (
+            {firebaseConfigured && onFirebaseResetPassword && (
               <button
                 type="button"
-                onClick={() => { setLocalError(null); onLegacyResetPassword(email.trim()).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo enviar el enlace.')); }}
+                onClick={() => { setLocalError(null); onFirebaseResetPassword(email.trim()).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo enviar el enlace.')); }}
                 disabled={busy || !email.trim()}
                 className="self-start font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
               >
@@ -387,28 +371,12 @@ export default function AuthCard({
               Inicia sesión
             </button>
           </p>
-        ) : mode === 'migrate' ? (
-          <div className="flex flex-col gap-3 text-center text-sm text-slate-600">
-            {onMigrateExisting && (
-              <button
-                type="button"
-                onClick={() => { setLocalError(null); onMigrateExisting(email.trim(), password).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo iniciar sesión.')); }}
-                disabled={busy || !email.trim() || !password}
-                className="font-semibold text-blue-700 hover:text-blue-900 disabled:opacity-50"
-              >
-                Ya tengo una contraseña de Supabase
-              </button>
-            )}
-            <button type="button" onClick={() => onModeChange('profile')} className="font-semibold text-slate-600 hover:text-slate-900">
-              Volver al perfil
-            </button>
-          </div>
-        ) : mode === 'profile' ? (
+        ) : (
           <div className="flex items-center gap-2 text-xs leading-5 text-slate-500">
             <ShieldCheck aria-hidden="true" size={16} className="shrink-0 text-emerald-600" />
             El perfil se vincula a tu identidad verificada de acceso.
           </div>
-        ) : null}
+        )}
       </form>
     </section>
   );

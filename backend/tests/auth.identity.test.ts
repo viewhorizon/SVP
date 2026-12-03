@@ -1,5 +1,4 @@
 import type { NextFunction, Response } from 'express';
-import { BadRequestException, ConflictException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppDatabase } from '../src/db/pool';
 import { AuthService } from '../src/auth.service';
@@ -33,12 +32,12 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 const SUPABASE_UID = '8ddf4e30-1735-4a9c-9e8a-974ed7543aa1';
-const PROFILE_ID = '11111111-1111-4111-8111-111111111111';
+const FIREBASE_PROFILE_ID = '11111111-1111-4111-8111-111111111111';
 const VERIFIED_EMAIL = 'member@example.com';
 
-function profileRow() {
+function profileRow(id = FIREBASE_PROFILE_ID) {
   return {
-    id: PROFILE_ID,
+    id,
     username: 'member',
     name: 'Member One',
     email: VERIFIED_EMAIL,
@@ -46,20 +45,13 @@ function profileRow() {
     origin_type: 'business',
     origin_value: 'Member Shop',
     work_performed: 'Operations',
-    points_balance: 125,
+    points_balance: 0,
   };
 }
 
 function createDatabase(results: Array<{ rows: unknown[] }>) {
   const execute = vi.fn(async () => results.shift() ?? { rows: [] });
-  const transaction = vi.fn(async (callback: (transaction: { execute: typeof execute }) => Promise<unknown>) =>
-    callback({ execute }),
-  );
-  return {
-    database: { execute, transaction } as unknown as AppDatabase,
-    execute,
-    transaction,
-  };
+  return { database: { execute } as unknown as AppDatabase, execute };
 }
 
 function responseMocks() {
@@ -68,7 +60,7 @@ function responseMocks() {
   return { response: { status, json } as unknown as Response, status, json };
 }
 
-describe('staged Firebase-to-Supabase auth migration', () => {
+describe('Firebase and Supabase identity providers', () => {
   beforeEach(() => {
     authMocks.firebaseVerifyIdToken.mockReset();
     authMocks.supabaseGetUser.mockReset();
@@ -142,92 +134,34 @@ describe('staged Firebase-to-Supabase auth migration', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('requires both provider emails to be verified and identical before linking', async () => {
-    const { database, transaction } = createDatabase([]);
-    const service = new AuthService(database);
-
-    await expect(service.linkAccounts(
-      {
-        provider: 'firebase',
-        uid: 'firebase-uid',
-        email: VERIFIED_EMAIL,
-        emailVerified: true,
-        admin: false,
-      },
-      {
-        provider: 'supabase',
-        uid: SUPABASE_UID,
-        email: 'different@example.com',
-        emailVerified: true,
-        admin: false,
-      },
-    )).rejects.toBeInstanceOf(BadRequestException);
-
-    expect(transaction).not.toHaveBeenCalled();
-  });
-
-  it('rejects ambiguous Neon profile matches without updating either profile', async () => {
-    const candidate = {
-      ...profileRow(),
-      firebase_uid: null,
-      supabase_uid: null,
-    };
-    const { database, execute } = createDatabase([{ rows: [candidate, { ...candidate, id: '22222222-2222-4222-8222-222222222222' }] }]);
-    const service = new AuthService(database);
-
-    await expect(service.linkAccounts(
-      {
-        provider: 'firebase',
-        uid: 'firebase-uid',
-        email: VERIFIED_EMAIL,
-        emailVerified: true,
-        admin: false,
-      },
-      {
-        provider: 'supabase',
-        uid: SUPABASE_UID,
-        email: VERIFIED_EMAIL,
-        emailVerified: true,
-        admin: false,
-      },
-    )).rejects.toBeInstanceOf(ConflictException);
-
-    expect(execute).toHaveBeenCalledTimes(1);
-  });
-
-  it('retries an already-linked identity idempotently and preserves the Neon profile UUID', async () => {
-    const existingProfile = profileRow();
-    const candidate = {
-      ...existingProfile,
-      firebase_uid: 'firebase-uid',
-      supabase_uid: SUPABASE_UID,
-    };
-    const { database, execute, transaction } = createDatabase([
-      { rows: [candidate] },
-      { rows: [existingProfile] },
+  it('creates a Firebase profile by its own identity without reading or linking Supabase profiles', async () => {
+    const { database, execute } = createDatabase([
+      { rows: [] },
+      { rows: [profileRow()] },
     ]);
     const service = new AuthService(database);
 
-    const linked = await service.linkAccounts(
+    const profile = await service.createProfile(
       {
         provider: 'firebase',
         uid: 'firebase-uid',
         email: VERIFIED_EMAIL,
         emailVerified: true,
-        admin: true,
+        admin: false,
       },
       {
-        provider: 'supabase',
-        uid: SUPABASE_UID,
         email: VERIFIED_EMAIL,
-        emailVerified: true,
-        admin: false,
+        username: 'member',
+        fullName: 'Member One',
+        businessName: 'Member Shop',
+        originType: 'business',
+        originValue: 'Member Shop',
+        workPerformed: 'Operations',
+        termsAccepted: true,
       },
     );
 
-    expect(linked.id).toBe(PROFILE_ID);
-    expect(linked.pointsBalance).toBe(125);
-    expect(transaction).toHaveBeenCalledOnce();
+    expect(profile.id).toBe(FIREBASE_PROFILE_ID);
     expect(execute).toHaveBeenCalledTimes(2);
   });
 
@@ -235,11 +169,11 @@ describe('staged Firebase-to-Supabase auth migration', () => {
     const next = vi.fn() as unknown as NextFunction;
     const { response, status } = responseMocks();
 
-    requireAdmin({ user: { uid: PROFILE_ID, admin: false } } as AuthenticatedRequest, response, next);
+    requireAdmin({ user: { uid: FIREBASE_PROFILE_ID, admin: false } } as AuthenticatedRequest, response, next);
     expect(status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
 
-    requireAdmin({ user: { uid: PROFILE_ID, admin: true } } as AuthenticatedRequest, response, next);
+    requireAdmin({ user: { uid: FIREBASE_PROFILE_ID, admin: true } } as AuthenticatedRequest, response, next);
     expect(next).toHaveBeenCalledOnce();
   });
 });
