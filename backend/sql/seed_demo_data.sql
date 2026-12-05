@@ -2,9 +2,9 @@
 -- Ejecutar DESPUÉS de 20260318_spv_points_core.sql y 20260318_votes_table.sql
 
 -- ============================================
--- USERS Demo (para Firebase auth)
+-- USERS Demo (para Supabase Auth)
 -- ============================================
--- Nota: Estos usuarios deben existir también en Firebase Auth
+-- Nota: Estos usuarios deben existir también en Supabase Auth con el mismo supabase_uid
 -- ID de 36 caracteres para compatibilidad
 
 INSERT INTO points_wallet (user_id, available_points, lifetime_points, last_ledger_at)

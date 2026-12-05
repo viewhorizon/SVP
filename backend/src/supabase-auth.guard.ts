@@ -6,13 +6,13 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import {
-  authProviderFromHeader,
-  verifyAuthToken,
+  verifySupabaseToken,
   type AuthenticatedRequest,
+  type SupabaseIdentity,
 } from './middleware/requireAuth';
 
 @Injectable()
-export class FirebaseAuthGuard implements CanActivate {
+export class SupabaseAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const authorization = request.headers.authorization;
@@ -22,18 +22,18 @@ export class FirebaseAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token no proporcionado');
     }
 
+    let identity: SupabaseIdentity;
     try {
-      const provider = authProviderFromHeader(request.headers['x-auth-provider']);
-      const identity = await verifyAuthToken(header.slice(7).trim(), provider);
-      if (!identity.emailVerified) {
-        throw new ForbiddenException('Verifica tu correo antes de continuar');
-      }
-      request.authIdentity = identity;
-      if (identity.provider === 'firebase') request.firebaseUser = identity;
-      return true;
-    } catch (error) {
-      if (error instanceof ForbiddenException) throw error;
+      identity = await verifySupabaseToken(header.slice(7).trim());
+    } catch {
       throw new UnauthorizedException('Token inválido o no verificado');
     }
+
+    if (!identity.emailVerified) {
+      throw new ForbiddenException('Verifica tu correo antes de continuar');
+    }
+
+    request.authIdentity = identity;
+    return true;
   }
 }

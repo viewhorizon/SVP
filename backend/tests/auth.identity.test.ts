@@ -1,30 +1,18 @@
 import type { NextFunction, Response } from 'express';
+import type { Pool } from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppDatabase } from '../src/db/pool';
 import { AuthService } from '../src/auth.service';
+import { hydrateSupabaseProfile } from '../src/middleware/hydrateSupabaseProfile';
 import {
   requireAdmin,
   requireAuth,
-  verifyFirebaseToken,
   verifySupabaseToken,
   type AuthenticatedRequest,
 } from '../src/middleware/requireAuth';
 
 const authMocks = vi.hoisted(() => ({
-  firebaseVerifyIdToken: vi.fn(),
   supabaseGetUser: vi.fn(),
-}));
-
-vi.mock('firebase-admin/app', () => ({
-  applicationDefault: vi.fn(),
-  cert: vi.fn(),
-  getApp: vi.fn(() => ({})),
-  getApps: vi.fn(() => [{}]),
-  initializeApp: vi.fn(),
-}));
-
-vi.mock('firebase-admin/auth', () => ({
-  getAuth: vi.fn(() => ({ verifyIdToken: authMocks.firebaseVerifyIdToken })),
 }));
 
 vi.mock('@supabase/supabase-js', () => ({
@@ -32,12 +20,36 @@ vi.mock('@supabase/supabase-js', () => ({
 }));
 
 const SUPABASE_UID = '8ddf4e30-1735-4a9c-9e8a-974ed7543aa1';
-const FIREBASE_PROFILE_ID = '11111111-1111-4111-8111-111111111111';
+const PROFILE_ID = '11111111-1111-4111-8111-111111111111';
 const VERIFIED_EMAIL = 'member@example.com';
 
-function profileRow(id = FIREBASE_PROFILE_ID) {
+const profileBody = {
+  email: VERIFIED_EMAIL,
+  username: 'member',
+  fullName: 'Member One',
+  businessName: 'Member Shop',
+  originType: 'business',
+  originValue: 'Member Shop',
+  workPerformed: 'Operations',
+  termsAccepted: true,
+};
+
+function verifiedUser() {
   return {
-    id,
+    data: {
+      user: {
+        id: SUPABASE_UID,
+        email: VERIFIED_EMAIL,
+        email_confirmed_at: '2026-01-01T00:00:00.000Z',
+      },
+    },
+    error: null,
+  };
+}
+
+function profileRow() {
+  return {
+    id: PROFILE_ID,
     username: 'member',
     name: 'Member One',
     email: VERIFIED_EMAIL,
@@ -60,9 +72,14 @@ function responseMocks() {
   return { response: { status, json } as unknown as Response, status, json };
 }
 
-describe('Firebase and Supabase identity providers', () => {
+function bearerRequest() {
+  return {
+    headers: { authorization: 'Bearer supabase-token' },
+  } as unknown as AuthenticatedRequest;
+}
+
+describe('Supabase identity and SVP profile validation', () => {
   beforeEach(() => {
-    authMocks.firebaseVerifyIdToken.mockReset();
     authMocks.supabaseGetUser.mockReset();
     process.env.SUPABASE_URL = 'https://supabase.example.test';
     process.env.SUPABASE_PUBLISHABLE_KEY = 'test-publishable-key';
@@ -73,42 +90,14 @@ describe('Firebase and Supabase identity providers', () => {
     delete process.env.SUPABASE_PUBLISHABLE_KEY;
   });
 
-  it('verifies Firebase tokens and derives admin only from the verified claim', async () => {
-    authMocks.firebaseVerifyIdToken.mockResolvedValue({
-      uid: 'firebase-uid',
-      email: VERIFIED_EMAIL,
-      email_verified: true,
-      admin: true,
-    });
-
-    await expect(verifyFirebaseToken('firebase-token')).resolves.toEqual({
-      provider: 'firebase',
-      uid: 'firebase-uid',
-      email: VERIFIED_EMAIL,
-      emailVerified: true,
-      admin: true,
-    });
-    expect(authMocks.firebaseVerifyIdToken).toHaveBeenCalledWith('firebase-token', true);
-  });
-
-  it('verifies Supabase identities and does not grant them provider-admin status', async () => {
-    authMocks.supabaseGetUser.mockResolvedValue({
-      data: {
-        user: {
-          id: SUPABASE_UID,
-          email: VERIFIED_EMAIL,
-          email_confirmed_at: '2026-01-01T00:00:00.000Z',
-        },
-      },
-      error: null,
-    });
+  it('verifies Supabase identities without granting admin from the token', async () => {
+    authMocks.supabaseGetUser.mockResolvedValue(verifiedUser());
 
     await expect(verifySupabaseToken('supabase-token')).resolves.toEqual({
       provider: 'supabase',
       uid: SUPABASE_UID,
       email: VERIFIED_EMAIL,
       emailVerified: true,
-      admin: false,
     });
     expect(authMocks.supabaseGetUser).toHaveBeenCalledWith('supabase-token');
   });
@@ -118,23 +107,60 @@ describe('Firebase and Supabase identity providers', () => {
       data: { user: { id: SUPABASE_UID, email: VERIFIED_EMAIL, email_confirmed_at: null, confirmed_at: null } },
       error: null,
     });
-    const req = {
-      headers: {
-        authorization: 'Bearer supabase-token',
-        'x-auth-provider': 'supabase',
-      },
-    } as unknown as AuthenticatedRequest;
     const { response, status, json } = responseMocks();
     const next = vi.fn() as unknown as NextFunction;
 
-    await requireAuth(req, response, next);
+    await requireAuth(bearerRequest(), response, next);
 
     expect(status).toHaveBeenCalledWith(403);
     expect(json).toHaveBeenCalledWith({ error: 'Verifica tu correo antes de continuar' });
     expect(next).not.toHaveBeenCalled();
   });
 
-  it('creates a Firebase profile by its own identity without reading or linking Supabase profiles', async () => {
+  it('rejects a verified Supabase user that has no SVP profile', async () => {
+    authMocks.supabaseGetUser.mockResolvedValue(verifiedUser());
+    const { response, status, json } = responseMocks();
+    const next = vi.fn() as unknown as NextFunction;
+
+    await requireAuth(bearerRequest(), response, next);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json).toHaveBeenCalledWith({ error: 'Completa el registro de perfil antes de continuar' });
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('hydrates the SVP profile id and admin flag by matching supabase_uid', async () => {
+    authMocks.supabaseGetUser.mockResolvedValue(verifiedUser());
+    const query = vi.fn(async () => ({ rows: [{ id: PROFILE_ID, is_admin: true }] }));
+    const pool = { query } as unknown as Pool;
+    const req = bearerRequest();
+    const next = vi.fn();
+
+    await hydrateSupabaseProfile(pool)(req, {} as Response, next);
+
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('supabase_uid = $1::uuid'), [SUPABASE_UID]);
+    expect(req.user).toEqual({
+      uid: PROFILE_ID,
+      email: VERIFIED_EMAIL,
+      emailVerified: true,
+      admin: true,
+    });
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  it('leaves a verified Supabase user without an SVP row unauthenticated for SVP routes', async () => {
+    authMocks.supabaseGetUser.mockResolvedValue(verifiedUser());
+    const pool = { query: vi.fn(async () => ({ rows: [] })) } as unknown as Pool;
+    const req = bearerRequest();
+    const next = vi.fn();
+
+    await hydrateSupabaseProfile(pool)(req, {} as Response, next);
+
+    expect(req.user).toBeUndefined();
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  it('creates the SVP profile only for the verified Supabase identity', async () => {
     const { database, execute } = createDatabase([
       { rows: [] },
       { rows: [profileRow()] },
@@ -142,38 +168,35 @@ describe('Firebase and Supabase identity providers', () => {
     const service = new AuthService(database);
 
     const profile = await service.createProfile(
-      {
-        provider: 'firebase',
-        uid: 'firebase-uid',
-        email: VERIFIED_EMAIL,
-        emailVerified: true,
-        admin: false,
-      },
-      {
-        email: VERIFIED_EMAIL,
-        username: 'member',
-        fullName: 'Member One',
-        businessName: 'Member Shop',
-        originType: 'business',
-        originValue: 'Member Shop',
-        workPerformed: 'Operations',
-        termsAccepted: true,
-      },
+      { provider: 'supabase', uid: SUPABASE_UID, email: VERIFIED_EMAIL, emailVerified: true },
+      profileBody,
     );
 
-    expect(profile.id).toBe(FIREBASE_PROFILE_ID);
+    expect(profile.id).toBe(PROFILE_ID);
     expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses profile creation for an unverified email', async () => {
+    const { database } = createDatabase([]);
+    const service = new AuthService(database);
+
+    await expect(
+      service.createProfile(
+        { provider: 'supabase', uid: SUPABASE_UID, email: VERIFIED_EMAIL, emailVerified: false },
+        profileBody,
+      ),
+    ).rejects.toThrow('Verifica tu correo antes de guardar el perfil');
   });
 
   it('allows only server-hydrated admin state through the admin guard', () => {
     const next = vi.fn() as unknown as NextFunction;
     const { response, status } = responseMocks();
 
-    requireAdmin({ user: { uid: FIREBASE_PROFILE_ID, admin: false } } as AuthenticatedRequest, response, next);
+    requireAdmin({ user: { uid: PROFILE_ID, admin: false } } as AuthenticatedRequest, response, next);
     expect(status).toHaveBeenCalledWith(403);
     expect(next).not.toHaveBeenCalled();
 
-    requireAdmin({ user: { uid: FIREBASE_PROFILE_ID, admin: true } } as AuthenticatedRequest, response, next);
+    requireAdmin({ user: { uid: PROFILE_ID, admin: true } } as AuthenticatedRequest, response, next);
     expect(next).toHaveBeenCalledOnce();
   });
 });

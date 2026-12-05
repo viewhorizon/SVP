@@ -8,7 +8,7 @@ import {
 import { sql } from 'drizzle-orm';
 import type { AppDatabase } from './db/pool';
 import { DRIZZLE_DATABASE } from './database.module';
-import type { AuthIdentity, FirebaseIdentity, SupabaseIdentity } from './middleware/requireAuth';
+import type { SupabaseIdentity } from './middleware/requireAuth';
 import { profileRegistrationSchema, type ProfileRegistrationInput } from './auth.schema';
 
 const TERMS_VERSION = 'mvp-v1';
@@ -51,22 +51,16 @@ function toPublicProfile(profile: UserProfile): PublicUserProfile {
   };
 }
 
-function identityCondition(identity: AuthIdentity) {
-  return identity.provider === 'firebase'
-    ? sql`firebase_uid = ${identity.uid}`
-    : sql`supabase_uid = ${identity.uid}::uuid`;
-}
-
 @Injectable()
 export class AuthService {
   constructor(@Inject(DRIZZLE_DATABASE) private readonly database: AppDatabase) {}
 
-  async findProfile(identity: AuthIdentity): Promise<PublicUserProfile | null> {
+  async findProfile(identity: SupabaseIdentity): Promise<PublicUserProfile | null> {
     const profile = await this.findProfileRow(identity);
     return profile ? toPublicProfile(profile) : null;
   }
 
-  async createProfile(identity: AuthIdentity, body: unknown): Promise<PublicUserProfile> {
+  async createProfile(identity: SupabaseIdentity, body: unknown): Promise<PublicUserProfile> {
     const parsed = profileRegistrationSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException({
@@ -104,24 +98,18 @@ export class AuthService {
     }
   }
 
-  private async findProfileRow(identity: AuthIdentity): Promise<UserProfile | null> {
+  private async findProfileRow(identity: SupabaseIdentity): Promise<UserProfile | null> {
     const result = await this.database.execute<UserProfile>(sql`
       SELECT id::text AS id, username, name, email, business_name, origin_type,
              origin_value, work_performed, points_balance
       FROM public.spv_users
-      WHERE ${identityCondition(identity)}
+      WHERE supabase_uid = ${identity.uid}::uuid
       LIMIT 1
     `);
     return result.rows[0] ?? null;
   }
 
-  private async insertProfile(identity: AuthIdentity, input: ProfileRegistrationInput): Promise<UserProfile> {
-    return identity.provider === 'supabase'
-      ? this.insertSupabaseProfile(identity, input)
-      : this.insertFirebaseProfile(identity, input);
-  }
-
-  private async insertSupabaseProfile(identity: SupabaseIdentity, input: ProfileRegistrationInput): Promise<UserProfile> {
+  private async insertProfile(identity: SupabaseIdentity, input: ProfileRegistrationInput): Promise<UserProfile> {
     const created = await this.database.execute<UserProfile>(sql`
       INSERT INTO public.spv_users (
         supabase_uid, username, name, email, business_name, origin_type,
@@ -134,30 +122,6 @@ export class AuthService {
       )
       ON CONFLICT (supabase_uid) WHERE supabase_uid IS NOT NULL
       DO UPDATE SET updated_at = NOW()
-      RETURNING id::text AS id, username, name, email, business_name, origin_type,
-                origin_value, work_performed, points_balance
-    `);
-    const profile = created.rows[0];
-    if (!profile) throw new NotFoundException('No se pudo guardar el perfil');
-    return profile;
-  }
-
-  private async insertFirebaseProfile(identity: FirebaseIdentity, input: ProfileRegistrationInput): Promise<UserProfile> {
-    const created = await this.database.execute<UserProfile>(sql`
-      INSERT INTO public.spv_users (
-        firebase_uid, username, name, email, business_name, origin_type,
-        origin_value, work_performed, terms_version, terms_accepted_at,
-        email_verified_at, points_balance, created_at, updated_at
-      ) VALUES (
-        ${identity.uid}, ${input.username}, ${input.fullName}, ${identity.email},
-        ${input.businessName}, ${input.originType}, ${input.originValue},
-        ${input.workPerformed}, ${TERMS_VERSION}, NOW(), NOW(), 0, NOW(), NOW()
-      )
-      ON CONFLICT (firebase_uid) WHERE firebase_uid IS NOT NULL
-      DO UPDATE SET
-        email = EXCLUDED.email,
-        email_verified_at = COALESCE(public.spv_users.email_verified_at, NOW()),
-        updated_at = NOW()
       RETURNING id::text AS id, username, name, email, business_name, origin_type,
                 origin_value, work_performed, points_balance
     `);

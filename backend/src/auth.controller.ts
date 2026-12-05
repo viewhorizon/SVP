@@ -1,10 +1,10 @@
 import { Body, Controller, Get, NotFoundException, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { FirebaseAuthGuard } from './firebase-auth.guard';
+import { SupabaseAuthGuard } from './supabase-auth.guard';
 import type { AuthenticatedRequest } from './middleware/requireAuth';
 
 @Controller('api/auth')
-@UseGuards(FirebaseAuthGuard)
+@UseGuards(SupabaseAuthGuard)
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 

@@ -17,9 +17,9 @@
     "src/auth.service.ts",
     "src/database.module.ts",
     "src/db/pool.ts",
-    "src/firebase-auth.guard.ts",
+    "src/supabase-auth.guard.ts",
     "src/health.controller.ts",
-    "src/middleware/hydrateFirebaseProfile.ts",
+    "src/middleware/hydrateSupabaseProfile.ts",
     "src/middleware/requireAuth.ts"
   ]
 }

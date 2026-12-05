@@ -1,17 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import {
-  onAuthStateChanged,
-  reload,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signOut,
-  type User as FirebaseUser,
-} from 'firebase/auth';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import useSWR from 'swr';
 import { MailCheck } from 'lucide-react';
-import { getFirebaseClientAuth, isFirebaseClientConfigured } from '../services/firebaseAuthClient';
 import { getSupabaseClient, isSupabaseConfigured } from '../services/supabaseAuthClient';
 import AuthCard, { type AuthMode, type ProfileFormValues } from './AuthCard';
 
@@ -28,9 +18,9 @@ type Profile = {
 };
 
 type ApiProfileResponse = { profile: Profile };
-type ActiveIdentity =
-  | { provider: 'firebase'; user: FirebaseUser; uid: string; email: string | null; emailVerified: boolean }
-  | { provider: 'supabase'; user: SupabaseUser; uid: string; email: string | null; emailVerified: boolean };
+
+const redirectUrl = () =>
+  import.meta.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL || `${window.location.origin}/auth/callback`;
 
 function getApiError(body: unknown, fallback: string) {
   if (body && typeof body === 'object' && 'message' in body) {
@@ -80,22 +70,18 @@ function getProfileFromMetadata(user: SupabaseUser): Partial<ProfileFormValues> 
   };
 }
 
-async function getIdentityToken(identity: ActiveIdentity) {
-  if (identity.provider === 'firebase') return identity.user.getIdToken(true);
+async function getAccessToken(userId: string) {
   const { data, error } = await getSupabaseClient().auth.getSession();
-  if (error || !data.session || data.session.user.id !== identity.uid) {
-    throw new Error('Tu sesión de Supabase venció. Inicia sesión nuevamente.');
+  if (error || !data.session || data.session.user.id !== userId) {
+    throw new Error('Tu sesión venció. Inicia sesión nuevamente.');
   }
   return data.session.access_token;
 }
 
-async function fetchProfile(identity: ActiveIdentity): Promise<Profile | null> {
-  const token = await getIdentityToken(identity);
+async function fetchProfile(userId: string): Promise<Profile | null> {
+  const token = await getAccessToken(userId);
   const response = await fetch('/api/auth/profile', {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'X-Auth-Provider': identity.provider,
-    },
+    headers: { Authorization: `Bearer ${token}` },
   });
   if (response.status === 404) return null;
 
@@ -105,9 +91,7 @@ async function fetchProfile(identity: ActiveIdentity): Promise<Profile | null> {
 }
 
 export default function AuthGate({ children }: { children: ReactNode }) {
-  const firebaseConfigured = isFirebaseClientConfigured();
   const supabaseConfigured = isSupabaseConfigured();
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [mode, setMode] = useState<AuthMode>('sign-in');
@@ -117,113 +101,63 @@ export default function AuthGate({ children }: { children: ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    let firebaseReady = !firebaseConfigured;
-    let supabaseReady = !supabaseConfigured;
-    let firebaseUnsubscribe: (() => void) | undefined;
-    let supabaseUnsubscribe: (() => void) | undefined;
-    let disposed = false;
-
-    const markReady = () => {
-      if (!disposed && firebaseReady && supabaseReady) setAuthReady(true);
-    };
-
-    if (firebaseConfigured) {
-      try {
-        firebaseUnsubscribe = onAuthStateChanged(getFirebaseClientAuth(), (user) => {
-          setFirebaseUser(user);
-          firebaseReady = true;
-          markReady();
-        }, () => {
-          setAuthError('No se pudo consultar la sesión de Firebase.');
-          firebaseReady = true;
-          markReady();
-        });
-      } catch {
-        setAuthError('No se pudo iniciar Firebase Authentication.');
-        firebaseReady = true;
-        markReady();
-      }
+    if (!supabaseConfigured) {
+      setAuthReady(true);
+      return;
     }
 
-    if (supabaseConfigured) {
-      try {
-        const { data } = getSupabaseClient().auth.onAuthStateChange((_event, session) => {
-          const user = session?.user ?? null;
-          setSupabaseUser(user);
-          if (user) setPendingProfile(getProfileFromMetadata(user));
-          supabaseReady = true;
-          markReady();
-        });
-        supabaseUnsubscribe = () => data.subscription.unsubscribe();
-      } catch {
-        setAuthError('No se pudo iniciar Supabase Authentication.');
-        supabaseReady = true;
-        markReady();
-      }
+    let unsubscribe: (() => void) | undefined;
+    try {
+      const { data } = getSupabaseClient().auth.onAuthStateChange((_event, session) => {
+        const user = session?.user ?? null;
+        setSupabaseUser(user);
+        if (user) setPendingProfile(getProfileFromMetadata(user));
+        setAuthReady(true);
+      });
+      unsubscribe = () => data.subscription.unsubscribe();
+    } catch {
+      setAuthError('No se pudo iniciar Supabase Authentication.');
+      setAuthReady(true);
     }
 
-    markReady();
-    return () => {
-      disposed = true;
-      firebaseUnsubscribe?.();
-      supabaseUnsubscribe?.();
-    };
-  }, [firebaseConfigured, supabaseConfigured]);
+    return () => unsubscribe?.();
+  }, [supabaseConfigured]);
 
-  const identity = useMemo<ActiveIdentity | null>(() => {
-    if (supabaseUser) {
-      return {
-        provider: 'supabase',
-        user: supabaseUser,
-        uid: supabaseUser.id,
-        email: supabaseUser.email ?? null,
-        emailVerified: Boolean(supabaseUser.email_confirmed_at || supabaseUser.confirmed_at),
-      };
-    }
-    if (firebaseUser) {
-      return {
-        provider: 'firebase',
-        user: firebaseUser,
-        uid: firebaseUser.uid,
-        email: firebaseUser.email,
-        emailVerified: firebaseUser.emailVerified,
-      };
-    }
-    return null;
-  }, [firebaseUser, supabaseUser]);
+  const uid = supabaseUser?.id ?? null;
+  const email = supabaseUser?.email ?? null;
+  const emailVerified = Boolean(supabaseUser?.email_confirmed_at || supabaseUser?.confirmed_at);
 
-  const profileKey = identity?.emailVerified ? ['spv-profile', identity.provider, identity.uid] : null;
+  const profileKey = uid && emailVerified ? ['spv-profile', uid] : null;
   const {
     data: profile,
     error: profileError,
     isLoading: profileLoading,
     mutate: mutateProfile,
-  } = useSWR<Profile | null>(profileKey, () => fetchProfile(identity!));
+  } = useSWR<Profile | null>(profileKey, () => fetchProfile(uid!));
 
   const saveProfile = useCallback(async (values: ProfileFormValues) => {
-    if (!identity || !identity.emailVerified) throw new Error('Verifica tu correo antes de guardar el perfil.');
-    const token = await getIdentityToken(identity);
+    if (!uid || !email || !emailVerified) throw new Error('Verifica tu correo antes de guardar el perfil.');
+    const token = await getAccessToken(uid);
     const response = await fetch('/api/auth/profile', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
-        'X-Auth-Provider': identity.provider,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ email: identity.email, ...values }),
+      body: JSON.stringify({ email, ...values }),
     });
     const body = (await response.json().catch(() => null)) as ApiProfileResponse | unknown;
     if (!response.ok) throw new Error(getApiError(body, 'No se pudo guardar el perfil.'));
     setPendingProfile(null);
     await mutateProfile();
-  }, [identity, mutateProfile]);
+  }, [uid, email, emailVerified, mutateProfile]);
 
-  const handleSignIn = async (email: string, password: string) => {
+  const handleSignIn = async (signInEmail: string, password: string) => {
     setBusy(true);
     setAuthError(null);
     setStatusMessage(null);
     try {
-      const { error } = await getSupabaseClient().auth.signInWithPassword({ email, password });
+      const { error } = await getSupabaseClient().auth.signInWithPassword({ email: signInEmail, password });
       if (error) throw error;
     } catch (error) {
       throw new Error(getSupabaseErrorMessage(error, true));
@@ -232,34 +166,15 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   };
 
-  const handleFirebaseSignIn = async (email: string, password: string) => {
+  const handleSignUp = async (signUpEmail: string, password: string, values: ProfileFormValues) => {
     setBusy(true);
     setAuthError(null);
     setStatusMessage(null);
     try {
-      await signInWithEmailAndPassword(getFirebaseClientAuth(), email, password);
-    } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? String((error as { code: unknown }).code) : '';
-      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        throw new Error('El correo o la contraseña no son correctos.');
-      }
-      if (code === 'auth/too-many-requests') throw new Error('Demasiados intentos. Espera un momento y vuelve a intentarlo.');
-      throw new Error('No se pudo iniciar sesión con Firebase.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSignUp = async (email: string, password: string, values: ProfileFormValues) => {
-    setBusy(true);
-    setAuthError(null);
-    setStatusMessage(null);
-    try {
-      const redirectTo = import.meta.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL || `${window.location.origin}/auth/callback`;
       const { error } = await getSupabaseClient().auth.signUp({
-        email,
+        email: signUpEmail,
         password,
-        options: { emailRedirectTo: redirectTo, data: { profile: values } },
+        options: { emailRedirectTo: redirectUrl(), data: { profile: values } },
       });
       if (error) throw error;
       setPendingProfile(values);
@@ -271,12 +186,11 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   };
 
-  const handleResetPassword = async (email: string) => {
+  const handleResetPassword = async (resetEmail: string) => {
     setBusy(true);
     setAuthError(null);
     try {
-      const redirectTo = import.meta.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL || `${window.location.origin}/auth/callback`;
-      const { error } = await getSupabaseClient().auth.resetPasswordForEmail(email, { redirectTo });
+      const { error } = await getSupabaseClient().auth.resetPasswordForEmail(resetEmail, { redirectTo: redirectUrl() });
       if (error) throw error;
       setStatusMessage('Si existe una cuenta para ese correo, recibirás instrucciones para restablecer la contraseña.');
     } catch (error) {
@@ -286,53 +200,22 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     }
   };
 
-  const handleFirebaseResetPassword = async (email: string) => {
-    setBusy(true);
-    setAuthError(null);
-    try {
-      await sendPasswordResetEmail(getFirebaseClientAuth(), email);
-      setStatusMessage('Si existe una cuenta de Firebase para ese correo, recibirás instrucciones para restablecer la contraseña.');
-    } catch {
-      setStatusMessage('Si existe una cuenta de Firebase para ese correo, recibirás instrucciones para restablecer la contraseña.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const verifyFirebaseEmail = async () => {
-    if (!firebaseUser) return;
-    setBusy(true);
-    setAuthError(null);
-    setStatusMessage(null);
-    try {
-      await reload(firebaseUser);
-      await firebaseUser.getIdToken(true);
-      if (firebaseUser.emailVerified) setStatusMessage('Correo verificado. Ya puedes continuar.');
-      else setStatusMessage('Aún no vemos la verificación. Abre el enlace del correo y vuelve a comprobar.');
-    } catch {
-      setAuthError('No se pudo comprobar el correo. Inténtalo de nuevo.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const logout = async () => {
     setBusy(true);
     try {
-      await Promise.allSettled([
-        supabaseConfigured ? getSupabaseClient().auth.signOut() : Promise.resolve(),
-        firebaseConfigured ? signOut(getFirebaseClientAuth()) : Promise.resolve(),
-      ]);
-    } finally {
+      await getSupabaseClient().auth.signOut();
       setPendingProfile(null);
       setStatusMessage(null);
       setAuthError(null);
       setMode('sign-in');
+    } catch {
+      setAuthError('No se pudo cerrar la sesión. Inténtalo de nuevo.');
+    } finally {
       setBusy(false);
     }
   };
 
-  if (!authReady || (identity?.emailVerified && profileLoading)) {
+  if (!authReady || (uid && emailVerified && profileLoading)) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 text-sm font-medium text-slate-300" aria-live="polite">
         Cargando tu sesión…
@@ -340,39 +223,22 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (firebaseUser && !firebaseUser.emailVerified && !supabaseUser) {
+  if (supabaseUser && !emailVerified) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10">
         <section className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-7 text-white shadow-2xl sm:p-9" aria-labelledby="verify-title">
           <div className="mb-5 flex size-12 items-center justify-center rounded-2xl bg-blue-500/15 text-blue-300"><MailCheck aria-hidden="true" size={21} /></div>
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">Kernel Quest · SPV</p>
           <h1 id="verify-title" className="mt-2 text-2xl font-bold">Verifica tu correo</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-300">Enviamos un enlace a <strong className="text-white">{firebaseUser.email}</strong>. Verifica la dirección para continuar.</p>
+          <p className="mt-3 text-sm leading-6 text-slate-300">Enviamos un enlace a <strong className="text-white">{email}</strong>. Verifica la dirección para continuar.</p>
           {statusMessage && <p className="mt-4 rounded-xl border border-blue-400/30 bg-blue-400/10 p-3 text-sm text-blue-100" role="status">{statusMessage}</p>}
-          {authError && <p className="mt-4 rounded-xl border border-rose-400/30 bg-rose-400/10 p-3 text-sm text-rose-100" role="alert">{authError}</p>}
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-            <button type="button" onClick={verifyFirebaseEmail} disabled={busy} className="min-h-11 flex-1 rounded-xl bg-blue-500 px-4 text-sm font-bold text-white hover:bg-blue-400 disabled:opacity-60">{busy ? 'Comprobando…' : 'Ya verifiqué mi correo'}</button>
-            <button type="button" onClick={() => sendEmailVerification(firebaseUser).then(() => setStatusMessage('Enviamos otro enlace de verificación.')).catch(() => setAuthError('No se pudo reenviar el correo.'))} disabled={busy} className="min-h-11 rounded-xl border border-slate-600 px-4 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-60">Reenviar correo</button>
-          </div>
-          <button type="button" onClick={logout} className="mt-5 text-sm font-semibold text-slate-400 underline underline-offset-4 hover:text-white">Cerrar sesión</button>
+          <button type="button" onClick={logout} disabled={busy} className="mt-6 text-sm font-semibold text-slate-400 underline underline-offset-4 hover:text-white disabled:opacity-60">Cerrar sesión</button>
         </section>
       </main>
     );
   }
 
-  if (identity && !identity.emailVerified) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10">
-        <section className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-7 text-white shadow-2xl sm:p-9">
-          <h1 className="text-2xl font-bold">Verifica tu correo</h1>
-          <p className="mt-3 text-sm leading-6 text-slate-300">Confirma la dirección de tu cuenta antes de continuar.</p>
-          <button type="button" onClick={logout} className="mt-6 text-sm font-semibold text-slate-400 underline underline-offset-4 hover:text-white">Cerrar sesión</button>
-        </section>
-      </main>
-    );
-  }
-
-  if (identity && profileError) {
+  if (supabaseUser && profileError) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10">
         <section className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 p-7 text-white shadow-2xl sm:p-9">
@@ -385,7 +251,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     );
   }
 
-  if (identity && profile) {
+  if (supabaseUser && profile) {
     return (
       <div className="min-h-screen">
         <div className="flex flex-wrap items-center justify-end gap-3 border-b border-slate-200 bg-white px-4 py-2 text-sm text-slate-600">
@@ -401,23 +267,20 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     <main className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-10 sm:px-6">
       <div className="w-full max-w-xl">
         <AuthCard
-          mode={identity ? 'profile' : mode}
-          email={identity?.email}
+          mode={supabaseUser ? 'profile' : mode}
+          email={email}
           configured={supabaseConfigured}
-          firebaseConfigured={firebaseConfigured}
           busy={busy}
           error={authError}
           initialProfile={pendingProfile}
           onModeChange={(nextMode) => { setMode(nextMode); setAuthError(null); setStatusMessage(null); }}
           onSignIn={handleSignIn}
-          onFirebaseSignIn={firebaseConfigured ? handleFirebaseSignIn : undefined}
           onSignUp={handleSignUp}
           onCompleteProfile={saveProfile}
           onResetPassword={handleResetPassword}
-          onFirebaseResetPassword={firebaseConfigured ? handleFirebaseResetPassword : undefined}
         />
         {statusMessage && <p className="mt-4 rounded-xl border border-blue-300 bg-blue-50 px-4 py-3 text-sm leading-5 text-blue-900" role="status">{statusMessage}</p>}
-        {identity && <button type="button" onClick={logout} className="mt-4 text-sm font-semibold text-slate-300 underline underline-offset-4 hover:text-white">Cerrar sesión</button>}
+        {supabaseUser && <button type="button" onClick={logout} className="mt-4 text-sm font-semibold text-slate-300 underline underline-offset-4 hover:text-white">Cerrar sesión</button>}
       </div>
     </main>
   );

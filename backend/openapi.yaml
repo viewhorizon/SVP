@@ -89,7 +89,7 @@ paths:
   /api/points/credit:
     post:
       summary: Acreditar puntos (administrador)
-      description: Requiere un token Firebase verificado con el custom claim admin igual a true.
+      description: Requiere un token de Supabase verificado cuyo perfil en spv_users tenga is_admin igual a true.
       security:
         - bearerAuth: []
       responses:
@@ -100,7 +100,7 @@ paths:
   /api/points/debit:
     post:
       summary: Debitar puntos
-      description: Solo se puede debitar el propio balance; otra cuenta requiere claim Firebase admin igual a true.
+      description: Solo se puede debitar el propio balance; otra cuenta requiere is_admin igual a true en spv_users.
       security:
         - bearerAuth: []
       responses:

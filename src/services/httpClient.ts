@@ -31,7 +31,6 @@ export async function requestJSON<T>(path: string, options: RequestInit = {}): P
 
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (credential && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${credential.token}`);
-  if (credential && !headers.has("X-Auth-Provider")) headers.set("X-Auth-Provider", credential.provider);
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...options,

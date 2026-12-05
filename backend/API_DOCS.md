@@ -15,10 +15,10 @@ Endpoints, reglas y convenciones para el backend SPV.
 - Auth: `Authorization: Bearer <token>`
 - Idempotencia opcional: header `Idempotency-Key` o `x-idempotency-key`
 - Observabilidad: todas las respuestas incluyen header `x-request-id`
-- Auth modo `dev`: `Bearer dev:<uid>` cuando `AUTH_MODE=dev` o `AUTH_MODE=auto`
-- Auth modo Firebase real: `AUTH_MODE=firebase` + credenciales de servicio
-- `POST /api/points/credit` requiere claim Firebase `admin: true`; no habilitar emisiones hasta asignar el claim solo a emisores autorizados.
-- `POST /api/points/debit` y `GET /api/points/balance/:userId` solo aceptan otra cuenta si el actor tiene el mismo claim admin; el balance de sesión usa `GET /api/points/balance`.
+- Auth en desarrollo (fuera de producción): `Bearer dev:<uid>`
+- Auth real: token de Supabase Auth verificado con `SUPABASE_URL` y `SUPABASE_PUBLISHABLE_KEY`; el usuario debe tener una fila en `spv_users` con `supabase_uid` igual al ID del token.
+- `POST /api/points/credit` requiere `spv_users.is_admin = true`; no habilitar emisiones hasta asignar ese rol solo a emisores autorizados.
+- `POST /api/points/debit` y `GET /api/points/balance/:userId` solo aceptan otra cuenta si el actor tiene `is_admin = true`; el balance de sesión usa `GET /api/points/balance`.
 - Errores: `{ "error": "mensaje" }`
 
 ## Migración del contrato de votos
@@ -63,10 +63,8 @@ El Neon conectado tenía solo tablas `spv_*`. Preparé en una rama temporal las 
 
 ## Variables de entorno clave
 
-- `AUTH_MODE=auto|dev|firebase`
-- `AUTH_INSECURE_FALLBACK=false|true`
-- `FIREBASE_PROJECT_ID=<id>`
-- `FIREBASE_SERVICE_ACCOUNT_JSON=<json stringificado>`
+- `SUPABASE_URL=<https://...supabase.co>`
+- `SUPABASE_PUBLISHABLE_KEY=<publishable key>`
 - `PLANNING_AI_MODE=local|openai_compatible`
 - `PLANNING_AI_BASE_URL=<https://...>`
 - `PLANNING_AI_API_KEY=<secret>`

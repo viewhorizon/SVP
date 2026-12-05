@@ -17,17 +17,14 @@ type AuthCardProps = {
   mode: AuthMode;
   email?: string | null;
   configured: boolean;
-  firebaseConfigured?: boolean;
   busy?: boolean;
   error?: string | null;
   initialProfile?: Partial<ProfileFormValues> | null;
   onModeChange: (mode: AuthMode) => void;
   onSignIn: (email: string, password: string) => Promise<void>;
-  onFirebaseSignIn?: (email: string, password: string) => Promise<void>;
   onSignUp: (email: string, password: string, profile: ProfileFormValues) => Promise<void>;
   onCompleteProfile: (profile: ProfileFormValues) => Promise<void>;
   onResetPassword: (email: string) => Promise<void>;
-  onFirebaseResetPassword?: (email: string) => Promise<void>;
 };
 
 const defaultProfile: ProfileFormValues = {
@@ -46,17 +43,14 @@ export default function AuthCard({
   mode,
   email: emailProp,
   configured,
-  firebaseConfigured = false,
   busy = false,
   error,
   initialProfile,
   onModeChange,
   onSignIn,
-  onFirebaseSignIn,
   onSignUp,
   onCompleteProfile,
   onResetPassword,
-  onFirebaseResetPassword,
 }: AuthCardProps) {
   const [email, setEmail] = useState(emailProp ?? '');
   const [password, setPassword] = useState('');
@@ -136,9 +130,7 @@ export default function AuthCard({
       ? 'Crea tu cuenta'
       : 'Completa tu perfil';
   const description = mode === 'sign-in'
-    ? firebaseConfigured
-      ? 'Inicia sesión con Supabase o con tu cuenta de Firebase.'
-      : 'Inicia sesión con tu cuenta de Supabase.'
+    ? 'Inicia sesión con tu cuenta de Supabase.'
     : 'Tus datos conectan tu perfil con el trabajo y los puntos que generes.';
 
   return (
@@ -334,35 +326,21 @@ export default function AuthCard({
         </button>
 
         {mode === 'sign-in' ? (
-          <div className="flex flex-col gap-3 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button type="button" onClick={() => onModeChange('sign-up')} className="font-semibold text-blue-700 hover:text-blue-900">
-                Crear una cuenta
-              </button>
-              <button type="button" onClick={() => { setLocalError(null); onResetPassword(email.trim()).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo enviar el enlace.')); }} disabled={!configured || !email.trim()} className="font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50">
-                Restablecer contraseña de Supabase
-              </button>
-            </div>
-            {firebaseConfigured && onFirebaseSignIn && (
-              <button
-                type="button"
-                onClick={() => { setLocalError(null); onFirebaseSignIn(email.trim(), password).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo iniciar sesión.')); }}
-                disabled={busy || !email.trim() || !password}
-                className="min-h-11 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              >
-                Iniciar sesión con Firebase
-              </button>
-            )}
-            {firebaseConfigured && onFirebaseResetPassword && (
-              <button
-                type="button"
-                onClick={() => { setLocalError(null); onFirebaseResetPassword(email.trim()).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo enviar el enlace.')); }}
-                disabled={busy || !email.trim()}
-                className="self-start font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
-              >
-                Restablecer contraseña de Firebase
-              </button>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+            <button type="button" onClick={() => onModeChange('sign-up')} className="font-semibold text-blue-700 hover:text-blue-900">
+              Crear una cuenta
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLocalError(null);
+                onResetPassword(email.trim()).catch((caught) => setLocalError(caught instanceof Error ? caught.message : 'No se pudo enviar el enlace.'));
+              }}
+              disabled={!configured || !email.trim()}
+              className="font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
+            >
+              Restablecer contraseña
+            </button>
           </div>
         ) : mode === 'sign-up' ? (
           <p className="text-center text-sm text-slate-600">

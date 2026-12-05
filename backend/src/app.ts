@@ -7,7 +7,7 @@ import swaggerUi from 'swagger-ui-express';
 import YAML from 'yamljs';
 import { registerApiRoutes } from './routes';
 import { startOutboxWorker } from './services/outboxWorker';
-import { hydrateFirebaseProfile } from './middleware/hydrateFirebaseProfile';
+import { hydrateSupabaseProfile } from './middleware/hydrateSupabaseProfile';
 
 export function createLegacyExpressApp(pool: Pool): Express {
   const app = express();
@@ -47,7 +47,7 @@ export function createLegacyExpressApp(pool: Pool): Express {
     })
   );
 
-  app.use(hydrateFirebaseProfile(pool));
+  app.use(hydrateSupabaseProfile(pool));
   registerApiRoutes(app, pool);
   startOutboxWorker(pool);
 
