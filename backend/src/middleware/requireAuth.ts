@@ -1,19 +1,29 @@
 import type { NextFunction, Request, Response } from 'express';
-import { applicationDefault, cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export type AuthUser = {
   uid: string;
   email?: string;
+  emailVerified?: boolean;
+  admin?: boolean;
 };
+
+export type SupabaseIdentity = {
+  provider: 'supabase';
+  uid: string;
+  email?: string;
+  emailVerified: boolean;
+};
+
+export type AuthIdentity = SupabaseIdentity;
 
 export type AuthenticatedRequest = Request & {
   user?: AuthUser;
+  authIdentity?: AuthIdentity;
 };
 
 const DEMO_UID_FALLBACK = '11111111-1111-1111-1111-111111111111';
-const AUTH_MODE = String(process.env.AUTH_MODE ?? 'auto').toLowerCase();
-const ALLOW_INSECURE_FALLBACK = String(process.env.AUTH_INSECURE_FALLBACK ?? 'false').toLowerCase() === 'true';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 function extractUidFromBearer(token: string): string {
   const cleaned = token.trim();
@@ -25,87 +35,72 @@ function extractUidFromBearer(token: string): string {
   return cleaned;
 }
 
-type FirebaseServiceAccount = {
-  projectId: string;
-  clientEmail: string;
-  privateKey: string;
-};
+let supabaseAuthClient: SupabaseClient | null = null;
 
-function getFirebaseServiceAccount(): FirebaseServiceAccount | null {
-  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as FirebaseServiceAccount;
-    if (!parsed.projectId || !parsed.clientEmail || !parsed.privateKey) return null;
-    return {
-      projectId: parsed.projectId,
-      clientEmail: parsed.clientEmail,
-      privateKey: parsed.privateKey.replace(/\\n/g, '\n'),
-    };
-  } catch {
-    return null;
-  }
-}
+function getSupabaseAuthClient() {
+  if (supabaseAuthClient) return supabaseAuthClient;
 
-function getOrInitFirebaseApp() {
-  if (getApps().length > 0) return getApp();
-  const serviceAccount = getFirebaseServiceAccount();
-  if (serviceAccount) {
-    return initializeApp({
-      credential: cert(serviceAccount),
-      projectId: serviceAccount.projectId,
-    });
-  }
-  return initializeApp({
-    credential: applicationDefault(),
-    projectId: process.env.FIREBASE_PROJECT_ID,
+  const url = process.env.SUPABASE_URL;
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY ?? process.env.SUPABASE_ANON_KEY;
+  if (!url || !publishableKey) throw new Error('Supabase Auth server configuration is missing');
+
+  supabaseAuthClient = createClient(url, publishableKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   });
+  return supabaseAuthClient;
 }
 
-async function verifyFirebaseToken(token: string): Promise<AuthUser | null> {
-  const app = getOrInitFirebaseApp();
-  const decoded = await getAuth(app).verifyIdToken(token, true);
+export async function verifySupabaseToken(token: string): Promise<SupabaseIdentity> {
+  const { data, error } = await getSupabaseAuthClient().auth.getUser(token);
+  const user = data.user;
+  if (error || !user || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(user.id)) {
+    throw new Error('Invalid Supabase identity');
+  }
+
   return {
-    uid: decoded.uid,
-    email: decoded.email,
+    provider: 'supabase',
+    uid: user.id,
+    email: user.email,
+    emailVerified: Boolean(user.email_confirmed_at || user.confirmed_at),
   };
 }
 
-// Este middleware asume integración previa con Firebase Admin SDK.
-// Si req.user ya viene hidratado por el verificador de token, continúa.
 export async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!authHeader?.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Token no proporcionado' });
   }
 
   const token = authHeader.slice(7).trim();
-
-  if (AUTH_MODE !== 'firebase' && token.startsWith('dev:')) {
+  if (!IS_PRODUCTION && token.startsWith('dev:')) {
     req.user = { uid: extractUidFromBearer(token) };
     return next();
   }
 
-  if (!req.user?.uid) {
-    try {
-      const verified = await verifyFirebaseToken(token);
-      if (verified?.uid) {
-        req.user = verified;
-      }
-    } catch (error) {
-      if (AUTH_MODE === 'firebase') {
-        const message = error instanceof Error ? error.message : 'Token invalido';
-        return res.status(401).json({ error: `Token no verificado por Firebase: ${message}` });
-      }
-      if (ALLOW_INSECURE_FALLBACK) {
-        req.user = { uid: extractUidFromBearer(token) };
-      }
+  // hydrateSupabaseProfile sets req.user only after the Supabase identity matches an spv_users row.
+  if (req.user?.uid) {
+    if (req.user.emailVerified === false) {
+      return res.status(403).json({ error: 'Verifica tu correo antes de continuar' });
     }
+    return next();
   }
 
-  if (!req.user?.uid) {
+  try {
+    const identity = await verifySupabaseToken(token);
+    if (!identity.emailVerified) {
+      return res.status(403).json({ error: 'Verifica tu correo antes de continuar' });
+    }
+    return res.status(403).json({ error: 'Completa el registro de perfil antes de continuar' });
+  } catch {
     return res.status(401).json({ error: 'Token inválido o no verificado' });
   }
+}
 
+export function requireAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (req.user?.admin !== true) {
+    return res.status(403).json({ error: 'Se requiere rol de administrador' });
+  }
   return next();
 }
+
+export type { Request as ExpressRequest };
